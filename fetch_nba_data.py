@@ -486,7 +486,7 @@ def build_dataset(cur_raw, prev_raw, games, injuries, odds_rows, day, season, so
                  "last_game_date": cur["DATE"].max(), "cols": COLS, "sources": sources, "synthetic": False},
         "teams": teams,
         "league_allowed": {c: round(float(league[c]), 2) for c in stat_cols},
-        "games": games, "tomorrow_games": tomorrow_games, "tomorrow_date": tomorrow.isoformat(), "players": players, "injuries": inj_rows, "with_without": ww, "odds": odds_rows,
+        "games": games, "players": players, "injuries": inj_rows, "with_without": ww, "odds": odds_rows,
     }
 
 
@@ -572,6 +572,8 @@ def main(argv=None) -> int:
 
     log("5/5 Building the dataset...")
     data = build_dataset(cur, prev, games, injuries, odds_rows, day, season, sources, args.min_games)
+    data["tomorrow_games"] = tomorrow_games
+    data["tomorrow_date"] = tomorrow.isoformat()
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))
     kb = os.path.getsize(args.out) / 1024
