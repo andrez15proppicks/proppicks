@@ -292,35 +292,24 @@
     }
   };
 
-  // Custom player-stat comparison workspace.
   App.tabs = App.tabs.map(t => t[0] === 'pairs' ? ['pairs','Pick Builder'] : t);
-  const comparison = [];
+  const compactComparison = [];
   App.views.pairs = {
     render(root) {
-      const D = S.D;
-      if (!D) { root.textContent = 'Load player statistics first.'; return; }
-      const players = [...D.players.values()].sort((a,b)=>a.name.localeCompare(b.name));
-      root.innerHTML = '<div class="sec"><h1>Pick Builder</h1><span class="hint">Custom player-stat comparisons</span></div><div class="card"><div class="filters"><div class="fld"><label>Search player</label><input type="search" id="pbSearch" placeholder="Name or team"></div><div class="fld"><label>Statistic</label><select id="pbStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select></div></div><div id="pbResults" class="player-directory"></div></div><div class="sec"><h2>My comparison</h2><button class="btn sm" id="pbClear">Clear all</button></div><div id="pbCards" class="grid g2"></div>';
-      const search=root.querySelector('#pbSearch'), stat=root.querySelector('#pbStat'), results=root.querySelector('#pbResults'), cards=root.querySelector('#pbCards');
-      const photo=p=>'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png';
+      const D=S.D;
+      const players=[...D.players.values()].sort((a,b)=>a.name.localeCompare(b.name));
+      root.innerHTML='<div class="sec"><h1>Pick Builder</h1><span class="hint">Compare player statistics</span></div><div class="card"><div class="filters"><div class="fld"><label>Player</label><input id="pbName" list="pbNames" placeholder="Search player"><datalist id="pbNames">'+players.map(p=>'<option value="'+esc(p.name)+'">').join('')+'</datalist></div><div class="fld"><label>Statistic</label><select id="pbStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select></div><button class="btn pri" id="pbAdd">Add player</button></div><div id="pbMessage" class="small muted"></div></div><div class="sec"><h2>Comparison</h2><button class="btn sm" id="pbClear">Clear all</button></div><div class="card tscroll" id="pbTable"></div>';
+      const get=id=>root.querySelector('#'+id);
       const draw=()=>{
-        cards.innerHTML=comparison.map((item,i)=>{
-          const p=D.players.get(item.id), def=E.STAT_BY_KEY[item.key];
-          if(!p||!def)return '';
-          const vals=p.logs.map(def.f), recent=vals.slice(0,10), avg=vals.length?E.mean(vals):0;
-          const a=E.analyze(D,p,item.key,avg), max=Math.max(1,...recent);
-          const bars=recent.slice().reverse().map(v=>'<div class="feature-bar" style="height:'+Math.max(2,100*v/max)+'%"><span>'+esc(v)+'</span></div>').join('');
-          return '<div class="card feature-card"><div class="feature-head"><img src="'+photo(p)+'" alt=""><div><b>'+esc(p.name)+'</b><div class="small muted">'+esc(p.team)+' · '+esc(def.label)+'</div></div><button class="btn sm" style="margin-left:auto" data-remove="'+i+'">Remove</button></div><div class="feature-value">'+(a.ok?f1(a.proj):'—')+' <span>projected '+esc(def.label.toLowerCase())+'</span></div><div class="small muted">Last 10 games</div><div class="feature-chart">'+bars+'</div><div class="feature-metrics"><div><small>Last 5 avg</small><b>'+(vals.length?f1(E.mean(vals.slice(0,5))):'—')+'</b></div><div><small>Last 10 avg</small><b>'+(recent.length?f1(E.mean(recent)):'—')+'</b></div><div><small>Season avg</small><b>'+(vals.length?f1(avg):'—')+'</b></div></div><div class="small muted">'+vals.length+' recorded games</div></div>';
-        }).join('')||'<div class="empty">Select players above to start comparing.</div>';
-        cards.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{comparison.splice(Number(b.dataset.remove),1);draw();});
+        get('pbTable').innerHTML=compactComparison.length?'<table class="t"><thead><tr><th>Player / stat</th><th>Projection</th><th>Last 5</th><th>Last 10</th><th>Season</th><th></th></tr></thead><tbody>'+compactComparison.map((x,i)=>{
+          const p=D.players.get(x.id), d=E.STAT_BY_KEY[x.key];if(!p||!d)return '';
+          const v=p.logs.map(d.f), avg=v.length?E.mean(v):0,a=E.analyze(D,p,x.key,avg);
+          return '<tr><td><b>'+esc(p.name)+'</b><br><small class="muted">'+esc(d.label)+'</small></td><td>'+(a.ok?f1(a.proj):'—')+'</td><td>'+(v.length?f1(E.mean(v.slice(0,5))):'—')+'</td><td>'+(v.length?f1(E.mean(v.slice(0,10))):'—')+'</td><td>'+(v.length?f1(avg):'—')+'</td><td><button class="btn sm" data-remove="'+i+'">Remove</button></td></tr>';
+        }).join('')+'</tbody></table>':'<div class="empty">Add a player to compare statistics.</div>';
+        get('pbTable').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{compactComparison.splice(Number(b.dataset.remove),1);draw();});
       };
-      const list=()=>{
-        const query=E.normName(search.value);
-        results.innerHTML=players.filter(p=>E.normName(p.name+' '+p.team).includes(query)).map(p=>'<button class="btn player-choice" data-id="'+esc(p.id)+'"><img loading="lazy" src="'+photo(p)+'" alt=""><span>'+esc(p.name)+'<br><small class="muted">'+esc(p.team)+'</small></span></button>').join('')||'<div class="empty">No matching players.</div>';
-        results.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{if(!comparison.some(x=>x.id===b.dataset.id&&x.key===stat.value)){comparison.push({id:b.dataset.id,key:stat.value});draw();}});
-      };
-      root.querySelector('#pbClear').onclick=()=>{comparison.length=0;draw();};
-      search.oninput=list;list();draw();
+      get('pbAdd').onclick=()=>{const p=E.findPlayer(D,get('pbName').value),key=get('pbStat').value;if(!p){get('pbMessage').textContent='Choose a player from the list.';return;}if(!compactComparison.some(x=>x.id===p.id&&x.key===key))compactComparison.push({id:p.id,key});get('pbMessage').textContent='';get('pbName').value='';draw();};
+      get('pbClear').onclick=()=>{compactComparison.length=0;draw();};draw();
     }
   };
 
