@@ -35,4 +35,8 @@ jobs:
           cp index.html app.css engine.js charts.js store.js app.js views.js fetch_nba_data.txt _site/
           cp site_out_nba_data.json _site/nba_data.json
       - uses: actions/upload-pages-artifact@v3
+        with:
+          name: github-pages-${{ github.run_attempt }}
       - uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
