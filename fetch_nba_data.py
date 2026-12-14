@@ -135,6 +135,10 @@ def parse_min(x) -> float:
     if isinstance(x, (int, float)):
         return 0.0 if (isinstance(x, float) and math.isnan(x)) else float(x)
     s = str(x)
+    # NBA CDN expresses playing time as ISO-8601 durations, e.g. PT25M30.00S.
+    m_iso = re.fullmatch(r"PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+(?:\\.\\d+)?)S)?", s)
+    if m_iso:
+        return int(m_iso.group(1) or 0) * 60 + int(m_iso.group(2) or 0) + float(m_iso.group(3) or 0) / 60
     if ":" in s:
         m, sec = (s.split(":") + ["0"])[:2]
         try:
