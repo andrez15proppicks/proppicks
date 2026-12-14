@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NBA Prop Lab</title>
+<meta name="claude:search" content="A dark NBA player-prop research dashboard. Load a stats file made by the included script, add PrizePicks lines, and it estimates over/under probabilities, ranks the best props of the day with reasons, builds 2-pick combos, and tracks how its picks actually performed. Similar to a sports analytics subscription site or prop research tool.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#222"/><rect x="5" y="14" width="4" height="9" rx="1.5" fill="#6a6a6a"/><rect x="12" y="9" width="4" height="14" rx="1.5" fill="#0aac23"/><rect x="19" y="5" width="4" height="18" rx="1.5" fill="#0aac23"/><line x1="3" x2="25" y1="12" y2="12" stroke="#9c9c9c" stroke-dasharray="3 2"/></svg>
+      <div>NBA Prop Lab<small>Statistical research, not advice</small></div>
+    </div>
+    <button class="fresh" id="fresh" type="button" aria-label="Data status"><span class="dot" id="freshDot"></span><span id="freshTxt">No data loaded</span></button>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
+</header>
+<div id="banners" class="bwrap"></div>
+<main id="view" class="wrap"></main>
+<footer class="foot">Projections are statistical estimates built from past games. They are not guarantees, and lines are set by sharp models, so any edge is small. Rating scores are rankings, not probabilities. Play only where it is legal for you and only with money you can afford to lose. Need help? In the US, call 1-800-GAMBLER.</footer>
+<div id="tip" role="tooltip" hidden></div>
+<script src="engine.js"></script>
+<script src="charts.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+<script src="views.js"></script>
+</body>
+</html>

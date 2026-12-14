@@ -1,0 +1,262 @@
+/* NBA Prop Lab: Analyzer, 2-Pick, Tracker and Data views, data loading and cloud sync. */
+(function () {
+  'use strict';
+  const { S, E, Ch, St, $, esc, f1, pc, ago, clock, sec, opt } = window.App;
+  const App = window.App;
+  const mean = E.mean;
+  const q = (root, id) => root.querySelector('#' + id);
+
+  /* shared: hand text to the user (download if the host allows it, else show it selectable) */
+  async function deliver(filename, text, box) {
+    try { await St.download(filename, text); box.innerHTML = `<span class="pos">Saved ${esc(filename)}.</span>`; return; } catch (e) { /* fall through */ }
+    let copied = false;
+    try { await navigator.clipboard.writeText(text); copied = true; } catch (e) { /* ignore */ }
+    box.innerHTML = `<span class="${copied ? 'pos' : 'warnc'}">${copied ? 'Copied to your clipboard.' : 'Select and copy this text:'}</span><textarea readonly rows="6" style="margin-top:6px">${esc(text)}</textarea>`;
+    const ta = box.querySelector('textarea'); if (ta) ta.addEventListener('focus', () => ta.select());
+  }
+
+  /* ================================================================ ANALYZER */
+  const defaultLine = (P, key) => { const S0 = E.STAT_BY_KEY[key], v = mean(P.logs.map(S0.f)); return Math.floor(v) + 0.5; };
+  const WINS = [5, 10, 15, 20, 0];
+  App.views.analyzer = {
+    render(root) {
+      const D = S.D, a = S.az;
+      if (!a.pid) { const first = D.slate.slice().sort((x, y) => y.seasonMin - x.seasonMin)[0] || [...D.players.values()][0]; if (first) a.pid = first.id; }
+      const P = D.players.get(String(a.pid));
+      root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Analyzer</h1><span class="hint">One player, one stat, one line</span></div>
+      <div class="card"><div class="filters" style="margin:0">
+        <div class="fld" style="flex:2 1 190px"><label for="azP">Player</label><input type="text" id="azP" list="plist2" value="${esc(P ? P.name : '')}" autocomplete="off" placeholder="Start typing a name"></div>
+        <div class="fld"><label for="azS">Stat</label><select id="azS">${E.STAT_DEFS.map((d) => opt(d.k, d.label, a.key)).join('')}</select></div>
+        <div class="fld" style="flex:0 1 110px"><label for="azL">Line</label><input type="number" id="azL" step="0.5" inputmode="decimal" value="${esc(a.line)}"></div></div>
+        <datalist id="plist2">${App.playerList().map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist></div>
+      <div id="azOut"></div>`;
+      const sync = () => {
+        const p = E.findPlayer(D, q(root, 'azP').value);
+        if (p && p.id !== a.pid) { a.pid = p.id; if (!q(root, 'azL').dataset.touched) a.line = ''; }
+        a.key = q(root, 'azS').value; a.line = q(root, 'azL').value; this.refresh();
+      };
+      q(root, 'azP').addEventListener('change', () => { q(root, 'azL').dataset.touched = ''; q(root, 'azL').value = ''; sync(); });
+      q(root, 'azS').addEventListener('change', () => { q(root, 'azL').dataset.touched = ''; q(root, 'azL').value = ''; sync(); });
+      q(root, 'azL').addEventListener('input', (e) => { e.target.dataset.touched = '1'; sync(); });
+      this.refresh();
+    },
+    refresh() {
+      const out = $('#azOut'); if (!out) return;
+      const D = S.D, a = S.az, P = D.players.get(String(a.pid));
+      if (!P) { out.innerHTML = '<div class="empty mt">Choose a player from the list.</div>'; return; }
+      let line = parseFloat(a.line); const auto = isNaN(line);
+      if (auto) line = defaultLine(P, a.key);
+      const A = E.analyze(D, P, a.key, line);
+      if (!A.ok) { out.innerHTML = `<div class="card mt"><b>${esc(P.name)}</b><p class="muted">${esc(A.err)}.</p></div>`; return; }
+      const sx = A.S, win = a.win, rowsAll = P.logs.slice().reverse();
+      const rows = (win ? rowsAll.slice(-win) : rowsAll).map((l) => ({ date: l.date, opp: l.opp, home: l.home, v: sx.f(l), min: l.MIN }));
+      const roll = rows.map((r, i) => mean(rows.slice(Math.max(0, i - 4), i + 1).map((x) => x.v)));
+      const ln = (x) => `${f1(x)}`, over = A.pOver, under = A.pUnder, push = A.pPush;
+      const hitRow = (lbl, h) => `<tr><td>${lbl}</td><td>${h.n}</td><td>${h.over}</td><td>${h.under}</td><td>${h.push}</td><td><b>${h.n ? pc(h.pick / h.n) : '-'}</b></td></tr>`;
+      const cmp = [['Edge vs line', A.comps.edge], ['Consistency', A.comps.consistency], ['Sample size', A.comps.sample], ['Minutes role', A.comps.minutes], ['Matchup/context', A.comps.context]];
+      const o = A.opp;
+      let h = `<div class="card mt"><div class="az-head"><div><h2>${esc(P.name)}</h2><div class="muted small">${esc(App.matchup(A))} · ${esc(App.whenTxt(A))} ${App.injChip(A.inj)}</div>
+          ${A.inj ? `<div class="small warnc" style="margin-top:4px">${esc(A.inj.status)}${A.inj.note ? ': ' + esc(A.inj.note) : ''}</div>` : ''}</div>
+        <div class="pickbig">${App.sideChip(A.side)}<div class="big num">${ln(line)} <span style="font-size:15px;font-weight:600">${esc(sx.label)}</span></div>${auto ? '<div class="small muted">Example line from the season average. Enter the real one above.</div>' : ''}</div></div>
+        <div class="probbar" role="img" aria-label="Over ${pc(over)}, under ${pc(under)}"><i style="width:${over * 100}%;background:var(--blue)"></i><i style="width:${under * 100}%;background:var(--orange)"></i></div>
+        <div class="legend"><span><span class="sw" style="background:var(--blue)"></span>Over ${pc(over, 1)}</span><span><span class="sw" style="background:var(--orange)"></span>Under ${pc(under, 1)}</span>${push > 0.005 ? `<span class="muted">Push ${pc(push, 1)} (counted in the split)</span>` : ''}</div>
+        <div class="small muted">Win estimate for the ${A.side.toLowerCase()}: <b class="num" style="color:var(--ink)">${pc(A.prob, 1)}</b>. Blends a ${esc(A.distKind)} model with the real hit rate, then pulls it toward 50% because past games overstate certainty.</div>
+        <div style="display:flex;gap:14px;align-items:center;margin-top:10px"><div style="font-size:30px;font-weight:800" class="num">${A.conf}</div><div style="flex:1"><div class="small muted">Rating out of 100 · a ranking score, not a probability</div>${App.meter(A.conf)}</div></div>
+        ${A.isAvoid ? `<div class="small mt" style="display:flex;gap:5px;flex-wrap:wrap">${A.avoid.map((x) => `<span class="chip bad">${esc(x)}</span>`).join('')}</div>` : ''}
+        <div class="btns mt"><button class="btn sm" type="button" data-act="track" data-pid="${esc(P.id)}" data-key="${esc(a.key)}" data-line="${line}">Track this pick</button><button class="btn sm" type="button" id="azAdd">Add to my lines</button></div></div>`;
+
+      h += sec('Key numbers') + `<div class="kv">
+        <div><div class="l">Projection</div><div class="v num">${f1(A.proj)}</div></div><div><div class="l">Season avg</div><div class="v num">${f1(A.season)}</div></div>
+        <div><div class="l">Last 5 avg</div><div class="v num">${f1(A.l5)}</div></div><div><div class="l">Last 10 avg</div><div class="v num">${f1(A.l10)}</div></div>
+        <div><div class="l">Std deviation</div><div class="v num">${f1(A.sd)}</div></div><div><div class="l">Games</div><div class="v num">${A.n}</div></div>
+        <div><div class="l">Minutes L5 / season</div><div class="v num">${f1(A.min5)} / ${f1(A.minSeason)}</div></div>
+        <div><div class="l">Home / away avg</div><div class="v num">${A.homeAvg == null ? '-' : f1(A.homeAvg)} / ${A.awayAvg == null ? '-' : f1(A.awayAvg)}</div></div></div>`;
+
+      h += sec('Hit rate against this line', 'How often the pick side would have cashed') + `<div class="card tscroll"><table class="t"><thead><tr><th>Window</th><th>Games</th><th>Over</th><th>Under</th><th>Push</th><th>${esc(A.side === 'OVER' ? 'Over' : 'Under')} hit rate</th></tr></thead><tbody>
+        ${hitRow('Last 5', A.hit.l5)}${hitRow('Last 10', A.hit.l10)}${hitRow('Last 15', A.hit.l15)}${hitRow('Last 20', A.hit.l20)}${hitRow('Season', A.hit.season)}</tbody></table></div>`;
+
+      h += sec('Game log', '', `<div class="seg" role="group" aria-label="Games shown">${WINS.map((w) => `<button type="button" data-win="${w}" aria-pressed="${win === w}">${w ? 'L' + w : 'All'}</button>`).join('')}</div>`) +
+        `<div class="card"><div class="legend"><span><span class="sw" style="background:var(--good)"></span>${A.side === 'OVER' ? 'Went over' : 'Stayed under'}</span><span><span class="sw" style="background:var(--neutral)"></span>Missed</span><span><span class="sw ln"></span>Line</span><span><span class="sw lnb"></span>5-game average</span></div><div class="chart" id="logC"></div></div>`;
+
+      h += sec('Likely outcomes', 'Model probability for each result') + `<div class="card"><div class="legend"><span><span class="sw" style="background:var(--blue)"></span>Over</span><span><span class="sw" style="background:var(--orange)"></span>Under</span><span><span class="sw ln"></span>Line</span></div><div class="chart" id="distC"></div></div>`;
+
+      h += sec('Why this rating') + `<div class="card"><ul class="why">${A.reasons.map((r) => `<li class="${r.tone}">${esc(App.cap(r.text))}</li>`).join('')}</ul><div class="sub-h">Rating ingredients</div>${cmp.map(([l, v]) => `<div class="comp"><span>${l}</span>${App.meter(Math.round(v * 100))}<b class="num" style="color:var(--ink)">${Math.round(v * 100)}</b></div>`).join('')}</div>`;
+
+      if (A.ctx && o) h += sec('Matchup', `${esc(A.ctx.opp)} defense vs ${esc(sx.label)}`) + `<div class="card"><div class="small">${esc(A.ctx.opp)} allows <b class="num">${f1(o.allowed)}</b> per game, ${E.ordinal(o.rank)} fewest of ${o.of} (league ${f1(o.league)}). Team level only, not tracked by position.</div><div class="chart" id="rankC"></div></div>`;
+      else h += sec('Matchup') + '<div class="card muted">No game on the loaded slate, so no matchup adjustment was applied.</div>';
+
+      if (A.h2h.n) h += sec('Against this opponent', `${A.h2h.n} game${A.h2h.n > 1 ? 's' : ''} across this and last season`) + `<div class="card tscroll"><table class="t"><thead><tr><th>Date</th><th>Opp</th><th>${esc(sx.label)}</th></tr></thead><tbody>${A.h2h.games.map((g) => `<tr><td>${esc(g.date)}</td><td>${g.home ? 'vs' : '@'} ${esc(g.opp)}</td><td>${f1(g.v)}</td></tr>`).join('')}</tbody></table><div class="small muted" style="margin-top:6px">Average ${f1(A.h2h.avg)}. Small samples, so this barely moves the rating.</div></div>`;
+      if (A.ww.length) h += sec('Teammate absences') + `<div class="card">${A.ww.map((w) => `<div class="small" style="margin:4px 0">${esc(w.q)} is ${esc(w.status.toLowerCase())}. In ${w.n_out} games without him, ${esc(P.name)} averaged ${w.delta >= 0 ? '+' : ''}${f1(w.delta)} ${esc(sx.label)} versus with him. Applied: ${w.applied >= 0 ? '+' : ''}${f1(w.applied)} (shrunk for small samples).</div>`).join('')}</div>`;
+
+      h += `<details class="card mt"><summary>Full game log table (${P.logs.length} games)</summary><div class="tscroll" style="margin-top:8px"><table class="t"><thead><tr><th>Date</th><th>Opp</th><th>Min</th><th>${esc(sx.label)}</th><th>Result</th></tr></thead><tbody>${P.logs.map((l) => { const v = sx.f(l), hit = A.side === 'OVER' ? v > line : v < line; return `<tr><td>${esc(l.date)}</td><td>${l.home ? 'vs' : '@'} ${esc(l.opp)}</td><td>${f1(l.MIN)}</td><td>${f1(v)}</td><td>${v === line ? 'Push' : hit ? '<span class="pos">Hit</span>' : 'Miss'}</td></tr>`; }).join('')}</tbody></table></div></details>`;
+      out.innerHTML = h;
+
+      Ch.logChart($('#logC', out), { rows, line, side: A.side, roll, unit: sx.label, aria: `Last ${rows.length} games of ${sx.label} for ${P.name} against a line of ${f1(line)}` });
+      Ch.distChart($('#distC', out), { bins: E.distBins(A), line, unit: sx.label, aria: `Probability of each ${sx.label} result for ${P.name}` });
+      if (A.ctx && o) Ch.rankStrip($('#rankC', out), { teams: Object.entries(D.teams).filter(([, t]) => t.allowed).map(([team, t]) => ({ team, v: sx.f(t.allowed) })), team: A.ctx.opp, league: o.league, aria: `${A.ctx.opp} rank among teams for ${sx.label} allowed` });
+      out.querySelectorAll('[data-win]').forEach((b) => b.addEventListener('click', () => { S.az.win = parseInt(b.dataset.win, 10); this.refresh(); }));
+      const add = $('#azAdd', out);
+      if (add) add.addEventListener('click', async () => { await App.addLines([{ pid: P.id, key: a.key, line }], 'manual'); add.textContent = 'Added ✓'; add.disabled = true; });
+    },
+  };
+
+  /* ================================================================ 2-PICK */
+  let lastPairs = [];
+  App.views.pairs = {
+    render(root) {
+      const p = S.pair;
+      root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">2-Pick builder</h1><span class="hint">Both picks must hit</span></div>
+      <div class="card"><div class="filters" style="margin:0">
+        <div class="fld" style="flex:0 1 130px"><label for="pyO">Payout multiple</label><input type="number" id="pyO" step="0.1" min="1.1" value="${p.payout}" inputmode="decimal"></div>
+        <div class="fld"><label for="pyM">Each leg at least</label><select id="pyM">${[0.5, 0.54, 0.58, 0.62, 0.66].map((n) => opt(n, pc(n), p.minLeg)).join('')}</select></div>
+        <label class="chk"><input type="checkbox" id="pyS" ${p.skipSame ? 'checked' : ''}> Skip same-game pairs</label></div>
+        <p class="small muted" style="margin:10px 0 0">Check the payout shown in the PrizePicks app before relying on this. Each leg must win about <b id="pyBE" class="num" style="color:var(--ink)"></b> of the time just to break even. Same-game and same-team legs move together, which changes the real odds in ways this tool does not model.</p></div>
+      <div id="pyOut"></div>`;
+      const upd = () => { p.payout = Math.max(1.1, parseFloat(q(root, 'pyO').value) || 3); p.minLeg = parseFloat(q(root, 'pyM').value); p.skipSame = q(root, 'pyS').checked; this.refresh(); };
+      ['pyO', 'pyM', 'pyS'].forEach((id) => q(root, id).addEventListener('input', upd));
+      this.refresh();
+    },
+    refresh() {
+      const out = $('#pyOut'); if (!out) return;
+      const p = S.pair, items = App.scored();
+      const r = E.buildPairs(S.D, items, { payout: p.payout, skipSameGame: p.skipSame, minLeg: p.minLeg });
+      $('#pyBE').textContent = pc(r.breakEven, 1);
+      lastPairs = r.pairs;
+      if (!S.lines.length) { out.innerHTML = '<div class="card mt"><b>Add lines first.</b><p class="muted">Pairs are built from the props you have loaded.</p><button class="btn pri" type="button" data-act="go" data-tab="props">Add lines</button></div>'; return; }
+      if (!r.pairs.length) { out.innerHTML = `<div class="card mt"><b>No pairs qualify.</b><p class="muted">${r.legCount} leg${r.legCount === 1 ? '' : 's'} cleared the filters. Lower the minimum, allow same-game pairs, or add more lines.</p></div>`; return; }
+      const leg = (x) => `<div class="small"><b>${esc(x.A.P.name)}</b> ${App.sideChip(x.A.side)} ${f1(x.A.line)} ${esc(x.A.S.label)}<div class="muted">${esc(App.matchup(x.A))} · ${pc(x.A.prob)} · hit ${App.hitTxt(x.A, 10)} last 10</div></div>`;
+      out.innerHTML = sec('Best pairs', `${r.legCount} eligible legs · ranked by combined win estimate`) + `<div class="grid g2">${r.pairs.map((x, i) => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><b class="num" style="font-size:22px">${pc(x.p, 1)}</b><span class="small ${x.ev > 0 ? 'pos' : 'neg'}">${x.ev > 0 ? 'Above' : 'Below'} break-even (${x.p * p.payout - 1 >= 0 ? '+' : ''}${((x.p * p.payout - 1) * 100).toFixed(0)}% EV)</span></div>
+        <div style="display:grid;gap:10px;margin:10px 0">${leg(x.a)}${leg(x.b)}</div>
+        ${x.sameGame || x.sameTeam ? `<div class="small warnc" style="margin-bottom:8px">${x.sameGame ? 'Same game' : 'Same team'}: results are correlated, so the combined number is only a rough guide.</div>` : ''}
+        <button class="btn sm" type="button" data-act="trackPair" data-i="${i}">Track both picks</button></div>`).join('')}</div>
+        <p class="small muted mt">EV assumes the win estimates are accurate and the payout is ${p.payout}x. Treat a positive number as "worth a look", not as a promise.</p>`;
+    },
+  };
+  App.acts.trackPair = async (t) => { const x = lastPairs[+t.dataset.i]; if (!x) return; const n = await App.trackItems([x.a, x.b]); t.textContent = n ? 'Tracked ✓' : 'Already tracked'; t.disabled = true; };
+
+  /* ================================================================ TRACKER */
+  const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  function toCsv(list) {
+    const head = ['date', 'player', 'team', 'stat', 'line', 'side', 'win_estimate', 'rating', 'result', 'actual'];
+    return [head.join(','), ...list.map((e) => [e.date, e.name, e.team, (E.STAT_BY_KEY[e.key] || { label: e.key }).label, e.line, e.side, e.prob, e.conf, e.result ? e.result.outcome : 'PENDING', e.result && e.result.value != null ? e.result.value : ''].map(csvCell).join(','))].join('\n');
+  }
+  App.views.tracker = {
+    onTrack() { if (S.tab === 'tracker') this.render($('#view')); },
+    render(root) {
+      const list = S.track.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0)));
+      const st = E.trackerStats(list);
+      const tile = (l, v, s) => `<div class="tile"><div class="l">${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`;
+      const brk = (arr) => arr.length ? arr.map((r) => `<tr><td>${esc(r.k)}</td><td>${r.n}</td><td>${r.hit}</td><td><b>${pc(r.hit / r.n)}</b></td></tr>`).join('') : '<tr><td colspan="4" class="muted">No graded picks yet</td></tr>';
+      const res = (e) => { const o = e.result ? e.result.outcome : 'PEND'; const icon = { HIT: '✓', MISS: '✕', PUSH: '=', DNP: '–', PEND: '…' }[o]; const lbl = { HIT: 'Hit', MISS: 'Miss', PUSH: 'Push', DNP: 'DNP', PEND: 'Pending' }[o]; return `<span class="res ${o}">${icon} ${lbl}</span>`; };
+      root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Tracker</h1><span class="hint">Every saved pick is graded against real box scores once they are in your data file</span></div>
+      <div class="tiles">${tile('Record', st.graded ? `${st.hit}-${st.miss}` : '-', `${st.push} push · ${st.dnp} DNP · ${st.pending} pending`)}${tile('Hit rate', st.rate == null ? '-' : pc(st.rate, 1), st.avgProb == null ? 'no graded picks' : 'predicted ' + pc(st.avgProb, 1))}${tile('Brier score', st.brier == null ? '-' : st.brier.toFixed(3), 'lower is better; 0.250 = coin flip')}${tile('Saved picks', list.length, 'stored ' + (St.cloud.state === 'on' ? 'in your account' : 'on this device'))}</div>
+      <div class="btns mt"><button class="btn" type="button" id="trGrade" ${S.D ? '' : 'disabled'}>Grade pending picks</button><button class="btn" type="button" id="trCsv" ${list.length ? '' : 'disabled'}>Export CSV</button><button class="btn" type="button" id="trJson" ${list.length ? '' : 'disabled'}>Export backup</button><button class="btn ghost" type="button" id="trImp">Import backup</button></div>
+      <div id="trMsg" class="small mt"></div><div id="trImpBox" hidden><textarea id="trImpTa" placeholder="Paste a backup you exported earlier" spellcheck="false"></textarea><div class="btns" style="margin-top:6px"><button class="btn pri" type="button" id="trImpGo">Import</button></div></div>
+      ${S.D ? '' : '<div class="banner info mt">Load a data file on the Data tab to grade picks.</div>'}
+      ${list.length ? '' : '<div class="card mt"><b>Nothing tracked yet.</b><p class="muted">Use "Track this pick" on any prop, or "Save top 10" on the Today tab. After the games, load a fresh data file and picks are graded automatically.</p></div>'}
+      ${st.graded ? `<div class="grid g2 mt"><div class="card"><div class="lbl">Calibration</div><div class="small muted">Dots on the dashed line mean the estimates were honest.</div><div class="chart" id="calC"></div></div><div class="card"><div class="lbl">Hit rate over time</div><div class="chart" id="cumC"></div></div></div>
+      <div class="grid g3 mt">${[['By side', st.bySide], ['By stat', st.byStat], ['By rating', st.byTier]].map(([t, a]) => `<div class="card tscroll"><table class="t"><thead><tr><th>${t}</th><th>N</th><th>Hit</th><th>Rate</th></tr></thead><tbody>${brk(a)}</tbody></table></div>`).join('')}</div>` : ''}
+      ${list.length ? sec('All picks') + `<div class="card tscroll"><table class="t"><thead><tr><th>Date</th><th>Pick</th><th>Win est.</th><th>Rating</th><th>Actual</th><th>Result</th><th></th></tr></thead><tbody>${list.map((e) => { const sx = E.STAT_BY_KEY[e.key] || { label: e.key }; return `<tr><td>${esc(e.date)}</td><td style="text-align:left"><b>${esc(e.name)}</b><div class="small muted">${esc(e.side.toLowerCase())} ${f1(e.line)} ${esc(sx.label)}</div></td><td>${pc(e.prob)}</td><td>${e.conf}</td><td>${e.result && e.result.value != null ? f1(e.result.value) : '-'}</td><td>${res(e)}</td><td><button class="x btn ghost sm" type="button" data-act="rmTrack" data-id="${esc(e.id)}" aria-label="Remove ${esc(e.name)} pick">✕</button></td></tr>`; }).join('')}</tbody></table></div>` : ''}`;
+      const msg = q(root, 'trMsg');
+      q(root, 'trGrade').addEventListener('click', () => { const n = App.gradeAll(); msg.innerHTML = n ? `<span class="pos">Graded ${n} pick${n > 1 ? 's' : ''}.</span>` : '<span class="muted">Nothing new to grade. The games must appear in your data file first.</span>'; });
+      q(root, 'trCsv').addEventListener('click', () => deliver('prop-lab-picks.csv', toCsv(list), msg));
+      q(root, 'trJson').addEventListener('click', () => deliver('prop-lab-backup.json', JSON.stringify(list), msg));
+      q(root, 'trImp').addEventListener('click', () => { $('#trImpBox').hidden = !$('#trImpBox').hidden; });
+      q(root, 'trImpGo').addEventListener('click', async () => {
+        try {
+          const arr = JSON.parse(q(root, 'trImpTa').value), ok = arr.filter((e) => e && e.id && e.pid && e.key && e.side && typeof e.line === 'number' && e.date);
+          if (!ok.length) throw new Error('none');
+          const map = new Map(S.track.map((e) => [e.id, e])); ok.forEach((e) => map.set(e.id, e));
+          await St.replaceAllEntries([...map.values()]); S.track = St.entries(); msg.innerHTML = `<span class="pos">Imported ${ok.length} picks.</span>`; this.render(root);
+        } catch (e) { msg.innerHTML = '<span class="warnc">That does not look like a backup from this page.</span>'; }
+      });
+      if (st.graded) { Ch.calibChart($('#calC', root), st.buckets); Ch.cumChart($('#cumC', root), st.cum, 0.577); }
+    },
+  };
+  App.acts.rmTrack = async (t) => { await St.removeEntry(t.dataset.id); S.track = St.entries(); App.views.tracker.render($('#view')); };
+
+  /* ================================================================ DATA */
+  const SRC_ORDER = ['game_logs', 'schedule', 'injuries', 'opp_defense', 'with_without', 'odds'];
+  const SRC_NOTE = { game_logs: 'NBA stats via nba_api (LeagueGameLog)', schedule: 'NBA scoreboard (ESPN as backup)', injuries: 'ESPN injury feed', opp_defense: 'Computed from the same game logs', with_without: 'Computed from the same game logs', odds: 'The Odds API sportsbook consensus (optional)' };
+  let scriptText = null;
+  async function getScript() {
+    if (scriptText) return scriptText;
+    const r = await fetch('fetch_nba_data.txt', { cache: 'no-store' }); if (!r.ok) throw new Error('missing');
+    return (scriptText = await r.text());
+  }
+  async function loadText(text, label) {
+    const raw = JSON.parse(text), D = E.loadDataset(raw);
+    S.D = D; S.dsNote = label;
+    await St.saveDataset(text, raw.meta.generated_at);
+    App.gradeAll();
+    if (St.cloud.state === 'on') { St.cloudSaveDataset(text, raw.meta.generated_at).then((ok) => { S.dsNote = ok ? label + ' · also saved to your account' : label; if (S.tab === 'data') App.views.data.render($('#view')); }).catch(() => {}); }
+    return D;
+  }
+  App.views.data = {
+    render(root) {
+      const D = S.D, src = D ? D.meta.sources || {} : {}, cl = St.cloud;
+      const cloudTxt = cl.state === 'on' ? 'Signed in. Your data file and tracker sync across your devices.' : cl.state === 'connecting' ? 'Connecting…' : cl.state === 'error' ? 'Sync unavailable (' + esc(cl.msg) + '). Everything still works on this device.' : esc(cl.msg || 'Sync is off. Data stays on this device.');
+      const status = (v) => (!v ? '<span class="chip">Not in file</span>' : v.ok ? '<span class="chip good">✓ Loaded</span>' : '<span class="chip bad">✕ Failed</span>');
+      const rowSrc = (k) => { const v = src[k]; return `<tr><td style="text-align:left"><b>${esc(App.SRC_LABEL[k])}</b><div class="small muted">${esc(v && v.name ? v.name : SRC_NOTE[k])}</div></td><td>${status(v)}</td><td>${v && v.fetched_at ? esc(clock(v.fetched_at)) + '<div class="small muted">' + esc(ago(v.fetched_at)) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${esc(v ? (v.ok ? v.detail || '' : v.error || '') : D ? 'Not collected' : 'No file loaded')}</td></tr>`; };
+      root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Data</h1><span class="hint">Where every number comes from</span></div>
+      <label class="drop" id="drop" for="file" tabindex="0"><b>${D ? 'Replace data file' : 'Upload nba_data.json'}</b><div class="muted small" style="margin-top:4px">Tap to choose the file, or drop it here</div><input type="file" id="file" accept=".json,application/json" hidden></label>
+      <div id="upMsg" class="small mt">${D ? `<span class="pos">Loaded ${D.players.size} players, ${D.games.length} games.</span> <span class="muted">${esc(S.dsNote)}</span>` : ''}</div>
+      <div class="sec"><h2>Data sources</h2><span class="hint">${D ? 'File built ' + esc(clock(D.meta.generated_at)) + ' (' + esc(ago(D.meta.generated_at)) + ')' : 'Nothing loaded yet'}</span></div>
+      <div class="card tscroll"><table class="t"><thead><tr><th>Category</th><th>Status</th><th>Last updated</th><th>Detail</th></tr></thead><tbody>${SRC_ORDER.map(rowSrc).join('')}
+        <tr><td style="text-align:left"><b>PrizePicks lines</b><div class="small muted">No public feed. Entered by you.</div></td><td><span class="chip ${S.lines.length ? 'good' : ''}">${S.lines.length ? '✓ ' + S.lines.length + ' entered' : 'None yet'}</span></td><td>${S.linesMeta.ts ? esc(clock(new Date(S.linesMeta.ts).toISOString())) + '<div class="small muted">' + esc(ago(new Date(S.linesMeta.ts).toISOString())) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${S.linesMeta.src === 'book' ? 'Sportsbook reference lines, not PrizePicks lines' : 'Typed or pasted by you'}</td></tr></tbody></table></div>
+      <p class="small muted">Nothing here refreshes by itself. This page cannot reach the internet, so it only shows what your data file contained at the time it was built. Press the status dot at the top to return here.</p>
+      <div class="sec"><h2>Get fresh data</h2></div>
+      <div class="card"><ol class="steps"><li>On a computer, install Python, then run <code>pip install nba_api pandas requests</code> once.</li><li>Copy the script below into a file called <code>fetch_nba_data.py</code> and run <code>python fetch_nba_data.py</code>. It takes about a minute and creates <b>nba_data.json</b>.</li><li>Upload that file above. Run it again on game days for current injuries and results.</li></ol>
+        <div class="btns mt"><button class="btn pri" type="button" id="cpScript">Copy the script</button></div><div id="cpMsg" class="small mt"></div>
+        <details style="margin-top:10px"><summary class="small">Optional: sportsbook reference lines</summary><p class="small muted" style="margin:8px 0">A free key from the-odds-api.com adds sportsbook consensus lines. They are not PrizePicks lines, only a starting point. The key goes into the copied script text and is not saved by this page.</p><div class="fld"><label for="oddsKey">The Odds API key</label><input type="text" id="oddsKey" autocomplete="off" spellcheck="false" placeholder="paste key (optional)"></div></details>
+        <details style="margin-top:10px"><summary class="small">No computer? Using Google Colab</summary><p class="small muted" style="margin:8px 0">Paste the script into a Colab cell, put <code>!pip install nba_api</code> above it, and run. The file downloads automatically. NBA servers sometimes block cloud notebooks. If it fails with a timeout, run it on a home computer instead.</p></details></div>
+      <div class="sec"><h2>Storage</h2></div>
+      <div class="card"><div class="small">${cloudTxt}</div><div class="btns mt"><button class="btn ghost" type="button" id="clr">Clear stored data file and lines</button></div><div id="clrMsg" class="small mt"></div></div>`;
+      const msg = q(root, 'upMsg');
+      const take = async (f) => {
+        if (!f) return; msg.innerHTML = '<span class="muted">Reading…</span>';
+        try { const D2 = await loadText(await f.text(), 'Loaded from ' + f.name); msg.innerHTML = `<span class="pos">Loaded ${D2.players.size} players and ${D2.games.length} games.</span>`; App.render(); }
+        catch (e) { msg.innerHTML = `<span class="neg">Could not read that file: ${esc(e.message || e)}</span>`; }
+      };
+      const drop = q(root, 'drop');
+      q(root, 'file').addEventListener('change', (e) => take(e.target.files[0]));
+      ['dragenter', 'dragover'].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+      ['dragleave', 'drop'].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+      drop.addEventListener('drop', (e) => take(e.dataTransfer.files[0]));
+      drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); q(root, 'file').click(); } });
+      q(root, 'cpScript').addEventListener('click', async () => {
+        const box = q(root, 'cpMsg');
+        try {
+          let t = await getScript(); const k = q(root, 'oddsKey').value.trim();
+          if (k && /^[A-Za-z0-9_-]+$/.test(k)) t = t.replace('ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "")', 'ODDS_API_KEY = "' + k + '"');
+          try { await navigator.clipboard.writeText(t); box.innerHTML = '<span class="pos">Script copied. Paste it into a file named fetch_nba_data.py.</span>'; }
+          catch (e) { box.innerHTML = '<span class="warnc">Select and copy the script:</span><textarea readonly rows="8" style="margin-top:6px"></textarea>'; const ta = box.querySelector('textarea'); ta.value = t; ta.addEventListener('focus', () => ta.select()); }
+        } catch (e) { box.innerHTML = '<span class="neg">Could not load the script text.</span>'; }
+      });
+      let armed = false;
+      q(root, 'clr').addEventListener('click', async (e) => {
+        if (!armed) { armed = true; e.target.textContent = 'Press again to confirm'; return; }
+        await St.clearLocal(); S.D = null; S.lines = []; S.linesMeta = { ts: null, src: '' }; q(root, 'clrMsg').innerHTML = '<span class="pos">Cleared. Your saved tracker picks were kept.</span>'; App.render();
+      });
+    },
+  };
+
+  /* ================================================================ cloud sync of the dataset */
+  App.syncCloud = function () {
+    St.onCloud(async (c) => {
+      if (c.state !== 'on') { if (S.tab === 'data') App.views.data.render($('#view')); return; }
+      St.startTrackerSync();
+      try {
+        const meta = await St.cloudDatasetMeta();
+        if (meta === undefined) return;                                   // unreadable: never overwrite blindly
+        const local = await St.getDataset();
+        if (meta && (!local || (meta.gen || '') > (local.gen || ''))) {
+          const text = await St.cloudLoadDataset(meta); S.D = E.loadDataset(JSON.parse(text)); await St.saveDataset(text, meta.gen); S.dsNote = 'Loaded from your account'; App.gradeAll(); App.render();
+        } else if (local && (!meta || (local.gen || '') > (meta.gen || ''))) { await St.cloudSaveDataset(local.text, local.gen); }
+      } catch (e) { /* stay local */ }
+      if (S.tab === 'data') App.views.data.render($('#view'));
+    });
+  };
+
+  App.boot();
+})();
