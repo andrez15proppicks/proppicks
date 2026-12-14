@@ -161,3 +161,17 @@ pre.code{background:var(--bg);border:1px solid var(--line);border-radius:10px;pa
 .row-mini:first-of-type{border-top:0}.row-mini:hover b{text-decoration:underline}
 .sub-h{font-size:12px;color:var(--ink2);margin:14px 0 6px;letter-spacing:.05em;text-transform:uppercase}
 .mt{margin-top:14px}
+
+/* PropPicks visual refresh */
+:root{--bg:#0b1220;--s1:#101a2b;--s2:#142033;--s3:#1d2d43;--line:#30425a;--axis:#536a86;--ink:#f1f5fb;--ink2:#b1c1d5;--ink3:#91a4bc;--blue:#72b7ff;--blue-d:#245eab;--ring:rgba(153,186,226,.17);--r:16px}
+body{background:radial-gradient(ellipse at top,#182941 0,transparent 580px),var(--bg);line-height:1.55}
+.top{background:rgba(11,18,32,.96);box-shadow:0 5px 24px #0003}
+.top-in,.tabs,.wrap,footer.foot{max-width:1240px}
+.top-in{padding:16px 20px 6px}.brand{font-size:18px}.brand small{font-size:10px}
+.tabs{padding:8px 16px;gap:6px}.tab{border:1px solid transparent;border-radius:10px;padding:9px 14px}.tab[aria-selected=true]{background:#233b58;border-color:#40678f;color:#e3f1ff}.tab:hover{background:var(--s3)}
+.wrap{padding:24px 20px 70px}.card,.tile{box-shadow:0 5px 18px #0002}.card{padding:20px}.tile{background:var(--s1)}.sec{margin-top:24px}.sec h1{font-size:26px;letter-spacing:-.035em}
+.btn{border-radius:10px;min-height:38px}.btn:hover{background:#29415d}.btn.pri:hover{background:#306fc0}
+#playerSearch{margin-top:8px;padding:13px 15px}#playerResults button{background:var(--s1);border-radius:12px;padding:10px}#playerResults button:hover,#playerResults button:focus-visible{background:#263e59;border-color:var(--blue)}
+#playerProfile h2{font-size:24px}#playerProfile img{background:var(--s1);border-radius:14px}#playerProfile .filters{margin:20px 0}#playerProfile .tscroll{margin-top:16px}
+table.t tbody tr:nth-child(even){background:#ffffff04}table.t td{padding:10px 8px}
+@media(max-width:600px){.top-in{padding:10px 12px 4px}.brand{font-size:15px}.brand small{font-size:9px}.fresh{font-size:10px;padding:6px}.wrap{padding:14px 12px 48px}.tabs{padding:6px 10px}.tab{padding:9px 12px;font-size:13px}.card{padding:13px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile{padding:10px}.tile .v{font-size:22px}.g2,.g3{grid-template-columns:minmax(0,1fr)}.filters .fld{flex:1 1 120px}#playerProfile h2{font-size:19px}#playerProfile img{max-width:84px;height:auto}#playerResults{grid-template-columns:repeat(2,minmax(0,1fr))!important}#playerResults button{font-size:12px;padding:6px}#playerResults img{width:36px}}
