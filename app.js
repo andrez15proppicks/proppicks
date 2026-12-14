@@ -202,8 +202,9 @@
         const avg = E.mean(vals);
         const a = E.analyze(D,p,key,avg);
         return {p,a,stat,key,avg,l5:E.mean(vals.slice(0,5)),l10:E.mean(vals.slice(0,10)),spread:E.sd(vals.slice(0,10)),ctx:E.slateContext(D,p)};
-      })).filter(x => x.a.ok && Number.isFinite(x.a.proj) && Number.isFinite(x.spread)).sort((a,b) => b.p.logs.length-a.p.logs.length || a.p.name.localeCompare(b.p.name));
-      const featured = categories.map(key=>featuredPool.find(x=>x.key===key)).filter(Boolean);
+      })).filter(x => x.a.ok && Number.isFinite(x.a.proj) && Number.isFinite(x.spread)).sort((a,b) => b.p.logs.length-a.p.logs.length || a.p.name.localeCompare(b.p.name) || (a.spread/Math.max(1,a.avg))-(b.spread/Math.max(1,b.avg)));
+      const seenFeatured = new Set();
+      const featured = featuredPool.filter(x=>{if(seenFeatured.has(x.p.id))return false;seenFeatured.add(x.p.id);return true;}).slice(0,5);
       h += '<div class="grid g2">' + (featured.map(x => {
         const inj = D.injByPid.get(x.p.id);
         const photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(x.p.id)+'.png';
@@ -212,7 +213,7 @@
         const bars = history.map(l=>'<div class="feature-bar" style="height:'+Math.max(2,100*x.stat.f(l)/ceiling)+'%" title="'+esc(l.date+' vs '+l.opp+': '+x.stat.f(l)+' '+x.stat.label)+'"><span>'+esc(x.stat.f(l))+'</span></div>').join('');
         return '<div class="card feature-card"><div class="feature-head"><img src="'+esc(photo)+'" alt=""><div><b>'+esc(x.p.name)+'</b><div class="small muted">'+esc(x.p.team+' '+(x.ctx.home?'vs ':'@ ')+x.ctx.opp)+'</div><div class="small muted">'+esc(tipTime(x.ctx.tip,x.ctx.status))+'</div></div></div><div class="feature-value">'+f1(x.a.proj)+' <span>projected '+esc(x.stat.label)+'</span></div><div class="small muted">Last 10 games · '+esc(x.stat.label)+'</div><div class="feature-chart" role="img" aria-label="Last ten game statistical totals">'+bars+'</div><div class="feature-metrics"><div><small>Last 5 avg</small><b>'+f1(x.l5)+'</b></div><div><small>Last 10 avg</small><b>'+f1(x.l10)+'</b></div><div><small>Season avg</small><b>'+f1(x.avg)+'</b></div></div><div class="small muted">Last 10 standard deviation: '+f1(x.spread)+' · '+x.p.logs.length+' games</div><div class="small muted">'+esc(inj?inj.status:((D.meta.sources||{}).injuries?.ok?'No listed injury':'Injury report unavailable'))+'</div></div>';
       }).join('') || '<div class="empty">Not enough player history on the loaded slate.</div>') + '</div>';
-      h += '<p class="small muted">One forecast per statistic, selected by available game history, then player name. Projections are estimates, not guarantees.</p>';
+      h += '<p class="small muted">Five distinct players selected by available game history, then player name. Projections are estimates, not guarantees.</p>';
 
       const tb = E.trendBoard(D), mb = E.matchupBoard(D);
       const trow = (r) => miniRow(`data-act="open" data-pid="${esc(r.P.id)}" data-key="${r.key}" data-line="${Math.floor(r.season) + 0.5}" tabindex="0" role="button"`, esc(r.P.name) + ' · ' + esc(r.label), `last 5 avg ${f1(r.l5)} vs season ${f1(r.season)}`, `<b class="${r.z > 0 ? 'pos' : 'neg'}">${r.z > 0 ? '▲ +' : '▼ '}${(r.pct * 100).toFixed(0)}%</b>`);
