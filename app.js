@@ -138,7 +138,7 @@
     v.render(root);
     window.scrollTo(0, 0);
   }
-  function go(tab) { if (!App.views[tab]) tab = 'today'; S.tab = tab; if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
+  function go(tab) { if (tab === 'analyzer') tab = 'players'; if (!App.views[tab]) tab = 'today'; S.tab = tab; if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
   Object.assign(App, { render, go, banners, fresh });
 
   /* ---------------------------------------------------------------- events */
@@ -147,10 +147,10 @@
     $('#view').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-act][tabindex]')) { e.preventDefault(); e.target.click(); } });
     $('#tabs').addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) go(t.dataset.tab); });
     $('#fresh').addEventListener('click', () => go('data'));
-    window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== S.tab && App.views[t]) { S.tab = t; render(); } });
+    window.addEventListener('hashchange', () => { const t = location.hash.slice(1) === 'analyzer' ? 'players' : location.hash.slice(1); if (t && t !== S.tab && App.views[t]) { S.tab = t; render(); } });
   }
   App.acts.go = (t) => go(t.dataset.tab);
-  App.acts.open = (t) => { S.az = Object.assign(S.az, { pid: t.dataset.pid, key: t.dataset.key, line: t.dataset.line }); go('analyzer'); };
+  App.acts.open = (t) => { S.az = Object.assign(S.az, { pid: t.dataset.pid, key: t.dataset.key, line: t.dataset.line }); go('players'); };
   App.acts.track = async (t, e) => {
     e.stopPropagation();
     const P = S.D.players.get(t.dataset.pid), A = E.analyze(S.D, P, t.dataset.key, parseFloat(t.dataset.line));
@@ -300,6 +300,7 @@
   /* ---------------------------------------------------------------- boot */
   async function boot() {
     bindEvents();
+    if (location.hash === '#analyzer') history.replaceState(null, '', '#players');
     S.tab = (location.hash.slice(1) && App.views[location.hash.slice(1)]) ? location.hash.slice(1) : 'today';
     renderTabs();
     await St.init();
