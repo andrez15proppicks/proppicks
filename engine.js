@@ -123,7 +123,7 @@
     if (!raw || typeof raw !== 'object' || !raw.players || !raw.meta || !raw.meta.cols) throw new Error('This is not an NBA Prop Lab data file.');
     const cols = raw.meta.cols;
     const D = {
-      meta: raw.meta, teams: raw.teams || {}, league: raw.league_allowed || {}, games: raw.games || [], odds: raw.odds || [],
+      meta: raw.meta, teams: raw.teams || {}, league: raw.league_allowed || {}, games: raw.games || [], tomorrowGames: raw.tomorrow_games || [], tomorrowDate: raw.tomorrow_date, odds: raw.odds || [],
       ww: raw.with_without || {}, injList: raw.injuries || [], players: new Map(), byNorm: new Map(), byCompact: new Map(), _rk: {},
       gameByTeam: new Map(), injByPid: new Map(), injByTeam: new Map(), teamDates: new Map(),
     };
