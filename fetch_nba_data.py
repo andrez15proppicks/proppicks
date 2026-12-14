@@ -451,19 +451,16 @@ def build_dataset(cur_raw, prev_raw, games, injuries, odds_rows, day, season, so
         players[str(int(pid))] = {"name": latest["PLAYER_NAME"], "team": latest["TEAM_ABBREVIATION"],
                                   "logs": log_rows(g)}
 
-    # last season vs tonight's opponent (head-to-head history beyond this season)
+    # Full previous regular season for current players.
     slate_opp = {}
     for gm in games:
         slate_opp[gm["home"]], slate_opp[gm["away"]] = gm["away"], gm["home"]
-    if prev_raw is not None and slate_opp:
-        pv = prep(prev_raw)
-        pv = pv[pv["OPP"].isin(set(slate_opp.values()))].sort_values("DATE", ascending=False)
+    if prev_raw is not None:
+        pv = prep(prev_raw).sort_values(["DATE", "GAME_ID"], ascending=[False, False])
         for pid, g in pv.groupby("PLAYER_ID"):
             p = players.get(str(int(pid)))
-            if p and slate_opp.get(p["team"]):
-                g = g[g["OPP"] == slate_opp[p["team"]]]
-                if len(g):
-                    p["prev"] = log_rows(g)
+            if p is not None:
+                p["prev"] = log_rows(g)
 
     # injuries matched to player ids
     by_norm = defaultdict(list)
@@ -536,8 +533,11 @@ def main(argv=None) -> int:
                             "fetched_at": iso(now_utc()), "detail": f"{cur['PLAYER_ID'].nunique()} players, season {season}"}
     prev = None
     try:
-        prev = None  # previous-season history not fetched
+        prev = fetch_logs(prev_season(season))
+        sources["previous_season"] = {"name": "ESPN completed-game box scores", "ok": True,
+                                      "fetched_at": iso(now_utc()), "detail": f"{prev_season(season)}: {len(prev)} player-game records"}
     except Exception as e:  # noqa: BLE001
+        sources["previous_season"] = {"name": "ESPN completed-game box scores", "ok": False, "error": str(e)}
         log(f"  last season's logs unavailable ({type(e).__name__}); head-to-head history will use this season only")
 
     log("2/5 Today's games...")
