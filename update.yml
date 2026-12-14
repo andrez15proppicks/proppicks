@@ -1,0 +1,36 @@
+name: Update data and publish
+on:
+  schedule:
+    - cron: "30 11 * * *"   # 6:30 AM Central: yesterday's finished games
+    - cron: "0 18 * * *"    # 12:00 PM Central: morning injury news
+    - cron: "30 21 * * *"   # 3:30 PM Central: before tip-off
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install nba_api pandas requests
+      - name: Build nba_data.json
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: python fetch_nba_data.py --out site_out_nba_data.json
+      - name: Assemble site
+        run: |
+          mkdir _site
+          cp index.html app.css engine.js charts.js store.js app.js views.js fetch_nba_data.txt _site/
+          cp site_out_nba_data.json _site/nba_data.json
+      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/deploy-pages@v4
