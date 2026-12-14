@@ -110,7 +110,7 @@
       if (h > 12) out.push(['warn', `<b>This data is ${Math.round(h)} hours old.</b> Run the script again for fresh stats and injuries before relying on it.`]);
       const today = etDate();
       if (D.meta.slate_date < today) out.push(['warn', `<b>The loaded slate is from ${esc(D.meta.slate_date)}</b>, but today (US Eastern) is ${today}. Re-run the script to load today's games.`]);
-      for (const [k, v] of Object.entries(D.meta.sources || {})) if (v && v.ok === false) out.push(['warn', `<b>${esc(SRC_LABEL[k] || k)} did not load.</b> ${SRC_COST[k] || ''} <span class="muted">${esc(v.error || '')}</span>`]);
+      for (const [k, v] of Object.entries(D.meta.sources || {})) if (v && v.cached) out.push(['warn', '<b>Using cached game statistics.</b> '+esc(v.detail||'')+' · '+esc(v.error||'')]); else if (v && v.ok === false) out.push(['warn', `<b>${esc(SRC_LABEL[k] || k)} did not load.</b> ${SRC_COST[k] || ''} <span class="muted">${esc(v.error || '')}</span>`]);
       if (!D.games.length && !((D.meta.sources || {}).schedule || {}).error) out.push(['info', 'No games on the loaded slate. It may be an off day, or the slate date is wrong.']);
     }
     $('#banners').innerHTML = out.map(([t, h]) => `<div class="banner ${t}">${h}</div>`).join('');
