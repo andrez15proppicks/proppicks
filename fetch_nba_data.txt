@@ -521,24 +521,43 @@ def main(argv=None) -> int:
         log("nba_api is not installed.  Run:  pip install nba_api pandas requests")
         return 1
 
-    log("1/5 Game logs (one request for the whole league)...")
+    def load_season_with_backup(target):
+        try:
+            frame = fetch_logs(target)
+            if frame.empty:
+                raise ValueError("Empty game logs")
+            return frame, {"name": "ESPN completed-game box scores", "ok": True,
+                           "fetched_at": iso(now_utc()), "detail": f"{len(frame)} player-game records, {target}"}
+        except Exception as exc:
+            import glob
+            rows = []
+            for path in glob.glob(os.path.join(".nba-cache", target, "*.json")):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        batch = json.load(f)
+                    if len({r["TEAM_ABBREVIATION"] for r in batch}) == 2:
+                        rows.extend(batch)
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
+            if not rows:
+                raise
+            frame = pd.DataFrame(rows)
+            return frame, {"name": "Cached ESPN box scores", "ok": False, "cached": True,
+                           "detail": f"{len(frame)} cached player-game records, {target}",
+                           "error": f"Live refresh failed; cached records may be incomplete: {exc}"}
+
+    log("1/5 Game logs...")
     try:
-        cur = fetch_logs(season)
-    except Exception as e:  # noqa: BLE001
-        log(f"\nCould not download game logs: {type(e).__name__}: {e}\n"
-            "NBA's stats servers sometimes block cloud addresses (Colab, GitHub Actions). "
-            "Try again from your own computer's internet connection.")
+        cur, sources["game_logs"] = load_season_with_backup(season)
+    except Exception as e:
+        log(f"Game logs unavailable and no usable cache: {e}")
         return 1
-    sources["game_logs"] = {"name": "ESPN completed-game box scores", "ok": True,
-                            "fetched_at": iso(now_utc()), "detail": f"{cur['PLAYER_ID'].nunique()} players, season {season}"}
     prev = None
     try:
-        prev = fetch_logs(prev_season(season))
-        sources["previous_season"] = {"name": "ESPN completed-game box scores", "ok": True,
-                                      "fetched_at": iso(now_utc()), "detail": f"{prev_season(season)}: {len(prev)} player-game records"}
-    except Exception as e:  # noqa: BLE001
+        prev, sources["previous_season"] = load_season_with_backup(prev_season(season))
+    except Exception as e:
         sources["previous_season"] = {"name": "ESPN completed-game box scores", "ok": False, "error": str(e)}
-        log(f"  last season's logs unavailable ({type(e).__name__}); head-to-head history will use this season only")
+        log(f"Previous season unavailable: {e}")
 
     log("2/5 Today's games...")
     games = []
