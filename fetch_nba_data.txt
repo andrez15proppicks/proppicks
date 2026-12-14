@@ -135,6 +135,10 @@ def parse_min(x) -> float:
     if isinstance(x, (int, float)):
         return 0.0 if (isinstance(x, float) and math.isnan(x)) else float(x)
     s = str(x)
+    # NBA CDN expresses playing time as ISO-8601 durations, e.g. PT25M30.00S.
+    m_iso = re.fullmatch(r"PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+(?:\\.\\d+)?)S)?", s)
+    if m_iso:
+        return int(m_iso.group(1) or 0) * 60 + int(m_iso.group(2) or 0) + float(m_iso.group(3) or 0) / 60
     if ":" in s:
         m, sec = (s.split(":") + ["0"])[:2]
         try:
@@ -158,14 +162,107 @@ def get_json(url: str, params=None, headers=None, timeout: int = 30):
 
 # --------------------------------------------------------------------------- fetchers
 def fetch_logs(season: str):
+    """Use the public NBA CDN before the cloud-blocked NBA Stats API."""
+    try:
+        return fetch_logs_cdn(season)
+    except Exception as exc:
+        log(f"  NBA CDN unavailable for {season}: {type(exc).__name__}: {str(exc)[:180]}")
+        log("  Trying NBA Stats as a fallback...")
     from nba_api.stats.endpoints import leaguegamelog
     params = inspect.signature(leaguegamelog.LeagueGameLog.__init__).parameters
-    kw = {"season": season, "season_type_all_star": "Regular Season", "timeout": 60}
+    kw = {"season": season, "season_type_all_star": "Regular Season", "timeout": 12}
     pt = next((k for k in params if k.startswith("player_or_team")), None)
     if pt:
         kw[pt] = "P"
     kw = {k: v for k, v in kw.items() if k in params}
-    return retry(lambda: leaguegamelog.LeagueGameLog(**kw).get_data_frames()[0], f"game logs {season}")
+    return retry(lambda: leaguegamelog.LeagueGameLog(**kw).get_data_frames()[0],
+                 f"game logs {season}", tries=1)
+
+
+def fetch_logs_cdn(season: str):
+    """Convert NBA CDN completed-game box scores to LeagueGameLog columns."""
+    import concurrent.futures
+    from nba_api.stats.static import teams as static_teams
+
+    schedule = get_json("https://cdn.nba.com/static/json/staticData/scheduleLeagueV2.json",
+                        timeout=20)
+    league_schedule = schedule.get("leagueSchedule") or {}
+    y = int(season[:4])
+    if int(str(league_schedule.get("seasonYear", y))[:4]) != y:
+        raise ValueError("NBA CDN schedule is for another season")
+    all_games = [g for d in league_schedule.get("gameDates", [])
+                 for g in d.get("games", [])]
+    games = [g for g in all_games
+             if str(g.get("gameStatus")) == "3" and
+             str(g.get("gameId", "")).startswith("002")]
+    if not games:
+        raise ValueError("NBA CDN has no completed regular-season games")
+    log(f"  NBA CDN: downloading {len(games)} completed box scores")
+    team_names = {t["id"]: t["full_name"] for t in static_teams.get_teams()}
+    stat_map = {
+        "MIN": "minutes", "PTS": "points", "REB": "reboundsTotal",
+        "AST": "assists", "FG3M": "threePointersMade",
+        "STL": "steals", "BLK": "blocks", "TOV": "turnovers",
+        "FGA": "fieldGoalsAttempted", "FGM": "fieldGoalsMade",
+        "FTA": "freeThrowsAttempted", "FTM": "freeThrowsMade",
+        "FG3A": "threePointersAttempted", "OREB": "reboundsOffensive",
+        "DREB": "reboundsDefensive",
+    }
+
+    def one(g):
+        gid = str(g["gameId"])
+        raw = get_json(f"https://cdn.nba.com/static/json/liveData/boxscore/boxscore_{gid}.json",
+                       timeout=15)
+        box = raw.get("game") or {}
+        home, away = box.get("homeTeam") or {}, box.get("awayTeam") or {}
+        if not home.get("players") or not away.get("players"):
+            return []
+        game_day = str(g.get("gameDateEst", "") or g.get("gameDateTimeEst", ""))[:10]
+        if not game_day:
+            game_day = str(box.get("gameTimeUTC", ""))[:10]
+        records = []
+        for own, opp, at_home in ((home, away, True), (away, home, False)):
+            abbr = own.get("teamTricode")
+            opposite = opp.get("teamTricode")
+            if not abbr or not opposite:
+                continue
+            for p in own.get("players", []):
+                st = p.get("statistics") or {}
+                if p.get("notPlayingReason") or not st:
+                    continue
+                r = {
+                    "PLAYER_ID": p.get("personId"),
+                    "PLAYER_NAME": p.get("name") or
+                        (str(p.get("firstName", "")) + " " + str(p.get("familyName", ""))).strip(),
+                    "TEAM_ABBREVIATION": abbr,
+                    "TEAM_NAME": team_names.get(own.get("teamId"), own.get("teamName", abbr)),
+                    "GAME_ID": gid, "GAME_DATE": game_day,
+                    "MATCHUP": f"{abbr} {'vs.' if at_home else '@'} {opposite}",
+                }
+                for key, field in stat_map.items():
+                    val = st.get(field, 0)
+                    if key == "MIN":
+                        r[key] = parse_min(val)
+                    else:
+                        r[key] = val if val is not None else 0
+                if r["PLAYER_ID"] and r["MIN"] > 0:
+                    records.append(r)
+        return records
+
+    rows = []
+    failures = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+        futures = [pool.submit(one, g) for g in games]
+        for f in concurrent.futures.as_completed(futures):
+            try:
+                rows.extend(f.result())
+            except Exception:
+                failures += 1
+    success = len(games) - failures
+    if not rows or success < max(1, int(len(games) * 0.75)):
+        raise RuntimeError(f"Only {success}/{len(games)} NBA CDN box scores loaded")
+    log(f"  NBA CDN: {success}/{len(games)} box scores, {len(rows)} player games")
+    return pd.DataFrame.from_records(rows)
 
 
 def tip_from_status(day: dt.date, status: str):
@@ -179,49 +276,36 @@ def tip_from_status(day: dt.date, status: str):
 
 
 def fetch_schedule(day: dt.date):
-    """Games on `day` (ET date). Returns (games, source_name). Tries three sources."""
+    """Get the game slate without depending on stats.nba.com."""
     errors = []
     try:
-        from nba_api.stats.endpoints import scoreboardv2
-        from nba_api.stats.static import teams as static_teams
-        tmap = {t["id"]: t["abbreviation"] for t in static_teams.get_teams()}
-        sb = retry(lambda: scoreboardv2.ScoreboardV2(game_date=day.strftime("%m/%d/%Y"), timeout=60), "scoreboard")
-        out = []
-        for r in sb.game_header.get_data_frame().to_dict("records"):
-            status = str(r.get("GAME_STATUS_TEXT", "")).strip()
-            out.append({"id": str(r["GAME_ID"]), "away": tmap.get(r["VISITOR_TEAM_ID"]),
-                        "home": tmap.get(r["HOME_TEAM_ID"]), "tip_utc": tip_from_status(day, status), "status": status})
-        out = [g for g in out if g["home"] and g["away"]]
-        return out, "NBA Stats scoreboard (stats.nba.com via nba_api)"
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"stats scoreboard: {type(e).__name__}")
-    try:
-        from nba_api.live.nba.endpoints import scoreboard
-        sb = scoreboard.ScoreBoard(timeout=30).get_dict()["scoreboard"]
-        if sb.get("gameDate") == day.isoformat():
-            out = [{"id": g["gameId"], "away": g["awayTeam"]["teamTricode"], "home": g["homeTeam"]["teamTricode"],
-                    "tip_utc": g.get("gameTimeUTC"), "status": g.get("gameStatusText", "")} for g in sb["games"]]
-            return out, "NBA live scoreboard (cdn.nba.com via nba_api)"
-        errors.append("live scoreboard is for a different date")
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"live scoreboard: {type(e).__name__}")
-    try:
         j = get_json("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
-                     params={"dates": day.strftime("%Y%m%d")})
+                     params={"dates": day.strftime("%Y%m%d")}, timeout=15)
         out = []
         for ev in j.get("events", []):
             comp = ev["competitions"][0]
             side = {c["homeAway"]: ESPN_ALIASES.get(c["team"]["abbreviation"], c["team"]["abbreviation"])
                     for c in comp["competitors"]}
-            tip = ev.get("date")
-            if tip and len(tip) == 17:  # 2026-12-14T00:30Z
-                tip = tip[:-1] + ":00Z"
-            out.append({"id": str(ev["id"]), "away": side.get("away"), "home": side.get("home"), "tip_utc": tip,
+            out.append({"id": str(ev["id"]), "away": side.get("away"), "home": side.get("home"),
+                        "tip_utc": ev.get("date"),
                         "status": ev.get("status", {}).get("type", {}).get("shortDetail", "")})
         return [g for g in out if g["home"] and g["away"]], "ESPN scoreboard (unofficial)"
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"ESPN scoreboard: {type(e).__name__}")
+    except Exception as e:
+        errors.append(f"ESPN scoreboard: {type(e).__name__}: {e}")
+    try:
+        from nba_api.live.nba.endpoints import scoreboard
+        sb = scoreboard.ScoreBoard(timeout=15).get_dict()["scoreboard"]
+        if sb.get("gameDate") == day.isoformat():
+            out = [{"id": g["gameId"], "away": g["awayTeam"]["teamTricode"],
+                    "home": g["homeTeam"]["teamTricode"],
+                    "tip_utc": g.get("gameTimeUTC"), "status": g.get("gameStatusText", "")}
+                   for g in sb["games"]]
+            return out, "NBA CDN live scoreboard"
+        errors.append("NBA live scoreboard has another date")
+    except Exception as e:
+        errors.append(f"NBA live scoreboard: {type(e).__name__}: {e}")
     raise RuntimeError("; ".join(errors))
+
 
 
 def team_abbr_by_name():
@@ -468,11 +552,11 @@ def main(argv=None) -> int:
             "NBA's stats servers sometimes block cloud addresses (Colab, GitHub Actions). "
             "Try again from your own computer's internet connection.")
         return 1
-    sources["game_logs"] = {"name": "NBA Stats (stats.nba.com) via nba_api: LeagueGameLog", "ok": True,
+    sources["game_logs"] = {"name": "NBA CDN box scores (NBA Stats fallback)", "ok": True,
                             "fetched_at": iso(now_utc()), "detail": f"{cur['PLAYER_ID'].nunique()} players, season {season}"}
     prev = None
     try:
-        prev = fetch_logs(prev_season(season))
+        prev = None  # historical games omitted to keep scheduled refreshes reliable
     except Exception as e:  # noqa: BLE001
         log(f"  last season's logs unavailable ({type(e).__name__}); head-to-head history will use this season only")
 
