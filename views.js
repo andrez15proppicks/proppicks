@@ -293,7 +293,7 @@
   };
 
   App.tabs = App.tabs.map(t => t[0] === 'pairs' ? ['pairs','Pick Builder'] : t);
-  const compactComparison = [];
+  const compactComparison = (()=>{try{return JSON.parse(localStorage.getItem('ap-comparison'))||[];}catch(e){return [];}})();
   App.views.pairs = {
     render(root) {
       const D=S.D;
@@ -301,6 +301,7 @@
       root.innerHTML='<div class="sec"><h1>Pick Builder</h1><span class="hint">Compare player statistics</span></div><div class="card"><div class="filters"><div class="fld"><label>Player</label><input id="pbName" list="pbNames" placeholder="Search player"><datalist id="pbNames">'+players.map(p=>'<option value="'+esc(p.name)+'">').join('')+'</datalist></div><div class="fld"><label>Statistic</label><select id="pbStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select></div><button class="btn pri" id="pbAdd">Add player</button></div><div id="pbMessage" class="small muted"></div></div><div class="sec"><h2>Comparison</h2><button class="btn sm" id="pbClear">Clear all</button></div><div class="card tscroll" id="pbTable"></div>';
       const get=id=>root.querySelector('#'+id);
       const draw=()=>{
+        try{localStorage.setItem('ap-comparison',JSON.stringify(compactComparison));}catch(e){}
         get('pbTable').innerHTML=compactComparison.length?'<table class="t"><thead><tr><th>Player / stat</th><th>Projection</th><th>Last 5</th><th>Last 10</th><th>Season</th><th></th></tr></thead><tbody>'+compactComparison.map((x,i)=>{
           const p=D.players.get(x.id), d=E.STAT_BY_KEY[x.key];if(!p||!d)return '';
           const v=p.logs.map(d.f), avg=v.length?E.mean(v):0,a=E.analyze(D,p,x.key,avg);
@@ -313,5 +314,33 @@
     }
   };
 
+  // Local research preferences and additional analytics screens.
+  const readLocal=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))||f;}catch(e){return f;}};
+  const saveLocal=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
+  const favorites=new Set(readLocal('ap-favorites',[]));
+  const portrait=p=>'<img class="ap-portrait" loading="lazy" alt="" src="https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png" onerror="this.hidden=true">';
+  const teamLogo=t=>'<img class="ap-team" alt="" src="https://a.espncdn.com/i/teamlogos/nba/500/'+encodeURIComponent(({GSW:'gs',NYK:'ny',NOP:'no',SAS:'sa',UTA:'utah',WAS:'was',BKN:'bkn'})[t]||String(t).toLowerCase())+'.png" onerror="this.hidden=true">';
+  const openPlayer=id=>{S.az.pid=String(id);S.az.line='';App.go('players');};
+  const bindPlayers=root=>root.querySelectorAll('[data-ap-player]').forEach(b=>b.onclick=()=>openPlayer(b.dataset.apPlayer));
+  App.tabs.splice(1,0,['games','Games']);
+  App.tabs.splice(App.tabs.length-1,0,['favorites','Favorites'],['accuracy','Accuracy']);
+  App.views.games={render(root){
+    const D=S.D, games=[...D.games.map(g=>({...g,day:'Today'})),...(D.tomorrowGames||[]).map(g=>({...g,day:'Tomorrow'}))];
+    root.innerHTML='<div class="sec"><h1>Game Center</h1><span class="hint">Today and tomorrow</span></div><div class="grid g3">'+games.map((g,i)=>'<button class="card ap-game" data-game="'+i+'"><small>'+g.day+'</small><div class="ap-match">'+teamLogo(g.away)+'<b>'+esc(g.away)+'</b><span>@</span><b>'+esc(g.home)+'</b>'+teamLogo(g.home)+'</div><small>'+esc(App.tipTime(g.tip_utc,g.status))+'</small></button>').join('')+'</div><div id="apGameDetail" class="mt"></div>';
+    const detail=root.querySelector('#apGameDetail');
+    const show=g=>{detail.innerHTML='<div class="sec"><h2>'+esc(g.away+' @ '+g.home)+'</h2><span class="hint">Players in loaded season logs, not confirmed lineups</span></div><div class="grid g2">'+[g.away,g.home].map(t=>'<div class="card"><h2 class="ap-match">'+teamLogo(t)+esc(t)+'</h2>'+[...D.players.values()].filter(p=>p.team===t).sort((a,b)=>b.seasonMin-a.seasonMin).map(p=>'<button class="ap-roster" data-ap-player="'+esc(p.id)+'">'+portrait(p)+'<span><b>'+esc(p.name)+'</b><small>'+esc(D.injByPid.get(p.id)?.status||'')+'</small></span><span>'+f1(E.mean(p.logs.slice(0,10).map(l=>l.PTS)))+' PTS</span></button>').join('')+'</div>').join('')+'</div>';bindPlayers(detail);};
+    root.querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>show(games[Number(b.dataset.game)]));if(games.length)show(games[0]);else detail.textContent='No scheduled games in loaded data.';
+  }};
+  App.views.favorites={render(root){
+    root.innerHTML='<div class="sec"><h1>Favorite Players</h1><span class="hint">Saved on this device</span></div><div class="card"><input id="favSearch" placeholder="Search players to save"><div id="favList"></div></div>';
+    const draw=()=>{const query=E.normName(root.querySelector('#favSearch').value);const ps=[...S.D.players.values()].filter(p=>query?E.normName(p.name+' '+p.team).includes(query):favorites.has(String(p.id)));const list=root.querySelector('#favList');list.innerHTML=ps.map(p=>'<div class="ap-roster">'+portrait(p)+'<button class="btn ghost" data-ap-player="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(p.team)+'</button><button class="btn" data-star="'+esc(p.id)+'">'+(favorites.has(String(p.id))?'★ Remove':'☆ Save')+'</button></div>').join('')||'<p class="muted">Search for a player to add favorites.</p>';bindPlayers(list);list.querySelectorAll('[data-star]').forEach(b=>b.onclick=()=>{const id=b.dataset.star;favorites.has(id)?favorites.delete(id):favorites.add(id);saveLocal('ap-favorites',[...favorites]);draw();});};root.querySelector('#favSearch').oninput=draw;draw();
+  }};
+  App.views.accuracy={render(root){
+    const D=S.D, keys=['PTS','REB','AST','PRA','FG3M'];
+    const rows=keys.map(key=>{const def=E.STAT_BY_KEY[key],errors=[],bias=[];for(const p of D.players.values()){const v=p.logs.map(def.f);for(let i=0;i+10<v.length;i++){const pred=E.mean(v.slice(i+1,i+11));if(Number.isFinite(pred)&&Number.isFinite(v[i])){errors.push(Math.abs(pred-v[i]));bias.push(pred-v[i]);}}}return {label:def.label,n:errors.length,mae:E.mean(errors),bias:E.mean(bias)};});
+    root.innerHTML='<div class="sec"><h1>Forecast Accuracy</h1><span class="hint">Historical baseline test</span></div><div class="card"><p>Each historical game is predicted using only its preceding ten games. This tests a simple rolling-average baseline, not the full projection engine.</p></div><div class="grid g3 mt">'+rows.map(r=>'<div class="card ap-metric"><small>'+esc(r.label)+'</small><strong>'+ (r.n?f1(r.mae):'—')+'</strong><span>Mean absolute error</span><div class="small muted">'+r.n+' tests · bias '+f1(r.bias)+'</div></div>').join('')+'</div><div class="card mt"><b>Data coverage</b><p>'+D.players.size+' players · '+[...D.players.values()].reduce((n,p)=>n+p.logs.length,0)+' player-game records</p><p class="muted">Last game date: '+esc(D.lastDate)+'</p></div>';
+  }};
+  const oldPlayers=App.views.players.render;
+  App.views.players.render=function(root){oldPlayers.call(this,root);const profile=root.querySelector('#playerProfile');if(!profile)return;const enhance=()=>{const p=S.D.players.get(String(S.az.pid));if(!p||profile.querySelector('#apFilters'))return;const el=document.createElement('div');el.className='card mt';el.id='apFilters';el.innerHTML='<div class="sec"><h2>Game Log Explorer</h2><button class="btn" id="apSaveFav">'+(favorites.has(String(p.id))?'★ Saved':'☆ Favorite')+'</button></div><div class="filters"><select id="apStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select><select id="apWindow">'+[5,10,20,30,1000].map(n=>opt(n,n===1000?'All games':'Last '+n,10)).join('')+'</select><select id="apVenue"><option value="">All venues</option><option value="home">Home</option><option value="away">Away</option></select><select id="apOpp"><option value="">All opponents</option>'+[...new Set(p.logs.map(l=>l.opp))].sort().map(t=>opt(t,t,'')).join('')+'</select><input id="apMin" type="number" min="0" max="60" placeholder="Min minutes"></div><div id="apLog"></div>';profile.append(el);const get=id=>el.querySelector('#'+id);const draw=()=>{const def=E.STAT_BY_KEY[get('apStat').value],venue=get('apVenue').value,opp=get('apOpp').value,min=Number(get('apMin').value)||0;const logs=p.logs.filter(l=>(!venue||(venue==='home')===l.home)&&(!opp||l.opp===opp)&&l.MIN>=min).slice(0,Number(get('apWindow').value));const vals=logs.map(def.f),max=Math.max(1,...vals);get('apLog').innerHTML='<div class="ap-metric"><strong>'+(vals.length?f1(E.mean(vals)):'—')+'</strong><span>Filtered average · '+vals.length+' games</span></div><div class="feature-chart">'+vals.slice().reverse().map(v=>'<div class="feature-bar" style="height:'+Math.max(2,100*v/max)+'%"><span>'+esc(v)+'</span></div>').join('')+'</div><div class="tscroll"><table class="t"><thead><tr><th>Date</th><th>Opponent</th><th>Minutes</th><th>'+esc(def.label)+'</th></tr></thead><tbody>'+logs.map(l=>'<tr><td>'+esc(l.date)+'</td><td>'+esc(l.opp)+'</td><td>'+esc(l.MIN)+'</td><td>'+esc(def.f(l))+'</td></tr>').join('')+'</tbody></table></div>';};el.querySelectorAll('select,input').forEach(x=>x.oninput=draw);get('apSaveFav').onclick=()=>{const id=String(p.id);favorites.has(id)?favorites.delete(id):favorites.add(id);saveLocal('ap-favorites',[...favorites]);get('apSaveFav').textContent=favorites.has(id)?'★ Saved':'☆ Favorite';};draw();};enhance();root.querySelector('#playerResults')?.addEventListener('click',enhance);};
   App.boot();
 })();
