@@ -486,7 +486,7 @@ def build_dataset(cur_raw, prev_raw, games, injuries, odds_rows, day, season, so
                  "last_game_date": cur["DATE"].max(), "cols": COLS, "sources": sources, "synthetic": False},
         "teams": teams,
         "league_allowed": {c: round(float(league[c]), 2) for c in stat_cols},
-        "games": games, "players": players, "injuries": inj_rows, "with_without": ww, "odds": odds_rows,
+        "games": games, "tomorrow_games": tomorrow_games, "tomorrow_date": tomorrow.isoformat(), "players": players, "injuries": inj_rows, "with_without": ww, "odds": odds_rows,
     }
 
 
@@ -534,6 +534,15 @@ def main(argv=None) -> int:
     except Exception as e:  # noqa: BLE001
         sources["schedule"] = {"name": "NBA/ESPN scoreboards", "ok": False, "fetched_at": iso(now_utc()), "error": str(e)}
         log(f"  schedule unavailable: {e}")
+
+    tomorrow = day + dt.timedelta(days=1)
+    tomorrow_games = []
+    try:
+        tomorrow_games, src = fetch_schedule(tomorrow)
+        sources["tomorrow_schedule"] = {"name": src, "ok": True, "fetched_at": iso(now_utc()), "detail": f"{len(tomorrow_games)} games"}
+    except Exception as e:
+        sources["tomorrow_schedule"] = {"name": "ESPN scoreboard", "ok": False, "error": str(e)}
+        log(f"  tomorrow schedule unavailable: {e}")
 
     log("3/5 Injury report...")
     injuries = []
