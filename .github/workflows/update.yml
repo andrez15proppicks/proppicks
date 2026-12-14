@@ -1,6 +1,8 @@
 name: Update data and publish
 on:
   schedule:
+    - cron: "5 4 * * *"     # 12:05 AM Eastern during daylight saving time
+    - cron: "5 5 * * *"     # 12:05 AM Eastern during standard time
     - cron: "30 11 * * *"   # 6:30 AM Central: yesterday's finished games
     - cron: "0 18 * * *"    # 12:00 PM Central: morning injury news
     - cron: "30 21 * * *"   # 3:30 PM Central: before tip-off
