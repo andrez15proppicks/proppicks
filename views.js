@@ -292,5 +292,37 @@
     }
   };
 
+  // Custom player-stat comparison workspace.
+  App.tabs = App.tabs.map(t => t[0] === 'pairs' ? ['pairs','Pick Builder'] : t);
+  const comparison = [];
+  App.views.pairs = {
+    render(root) {
+      const D = S.D;
+      if (!D) { root.textContent = 'Load player statistics first.'; return; }
+      const players = [...D.players.values()].sort((a,b)=>a.name.localeCompare(b.name));
+      root.innerHTML = '<div class="sec"><h1>Pick Builder</h1><span class="hint">Custom player-stat comparisons</span></div><div class="card"><div class="filters"><div class="fld"><label>Search player</label><input type="search" id="pbSearch" placeholder="Name or team"></div><div class="fld"><label>Statistic</label><select id="pbStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select></div></div><div id="pbResults" class="player-directory"></div></div><div class="sec"><h2>My comparison</h2><button class="btn sm" id="pbClear">Clear all</button></div><div id="pbCards" class="grid g2"></div>';
+      const search=root.querySelector('#pbSearch'), stat=root.querySelector('#pbStat'), results=root.querySelector('#pbResults'), cards=root.querySelector('#pbCards');
+      const photo=p=>'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png';
+      const draw=()=>{
+        cards.innerHTML=comparison.map((item,i)=>{
+          const p=D.players.get(item.id), def=E.STAT_BY_KEY[item.key];
+          if(!p||!def)return '';
+          const vals=p.logs.map(def.f), recent=vals.slice(0,10), avg=vals.length?E.mean(vals):0;
+          const a=E.analyze(D,p,item.key,avg), max=Math.max(1,...recent);
+          const bars=recent.slice().reverse().map(v=>'<div class="feature-bar" style="height:'+Math.max(2,100*v/max)+'%"><span>'+esc(v)+'</span></div>').join('');
+          return '<div class="card feature-card"><div class="feature-head"><img src="'+photo(p)+'" alt=""><div><b>'+esc(p.name)+'</b><div class="small muted">'+esc(p.team)+' · '+esc(def.label)+'</div></div><button class="btn sm" style="margin-left:auto" data-remove="'+i+'">Remove</button></div><div class="feature-value">'+(a.ok?f1(a.proj):'—')+' <span>projected '+esc(def.label.toLowerCase())+'</span></div><div class="small muted">Last 10 games</div><div class="feature-chart">'+bars+'</div><div class="feature-metrics"><div><small>Last 5 avg</small><b>'+(vals.length?f1(E.mean(vals.slice(0,5))):'—')+'</b></div><div><small>Last 10 avg</small><b>'+(recent.length?f1(E.mean(recent)):'—')+'</b></div><div><small>Season avg</small><b>'+(vals.length?f1(avg):'—')+'</b></div></div><div class="small muted">'+vals.length+' recorded games</div></div>';
+        }).join('')||'<div class="empty">Select players above to start comparing.</div>';
+        cards.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{comparison.splice(Number(b.dataset.remove),1);draw();});
+      };
+      const list=()=>{
+        const query=E.normName(search.value);
+        results.innerHTML=players.filter(p=>E.normName(p.name+' '+p.team).includes(query)).map(p=>'<button class="btn player-choice" data-id="'+esc(p.id)+'"><img loading="lazy" src="'+photo(p)+'" alt=""><span>'+esc(p.name)+'<br><small class="muted">'+esc(p.team)+'</small></span></button>').join('')||'<div class="empty">No matching players.</div>';
+        results.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{if(!comparison.some(x=>x.id===b.dataset.id&&x.key===stat.value)){comparison.push({id:b.dataset.id,key:stat.value});draw();}});
+      };
+      root.querySelector('#pbClear').onclick=()=>{comparison.length=0;draw();};
+      search.oninput=list;list();draw();
+    }
+  };
+
   App.boot();
 })();
