@@ -15,7 +15,7 @@ permissions:
   id-token: write
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,6 +30,10 @@ jobs:
           path: .nba-cache
           key: nba-boxes-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: nba-boxes-v1-
+      - name: Check JavaScript and Python syntax
+        run: |
+          for file in app.js views.js engine.js charts.js store.js; do node --check "$file"; done
+          python -m py_compile fetch_nba_data.py
       - name: Build nba_data.json
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
@@ -42,6 +46,8 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_attempt }}
+      - name: Allow artifact metadata to propagate
+        run: sleep 20
       - uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
