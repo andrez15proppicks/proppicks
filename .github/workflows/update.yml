@@ -25,6 +25,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install nba_api pandas requests
+      - uses: actions/cache@v4
+        with:
+          path: .nba-cache
+          key: nba-boxes-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nba-boxes-v1-
       - name: Build nba_data.json
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
