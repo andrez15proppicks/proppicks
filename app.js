@@ -183,6 +183,12 @@
           <div class="small muted" style="margin-top:7px;display:flex;gap:5px;flex-wrap:wrap">${inj.length ? inj.map((i) => `<span class="chip ${i.status === 'OUT' || i.status === 'DOUBTFUL' ? 'bad' : 'warn'}" title="${esc(i.note || '')}">${esc(i.name)} · ${esc(i.status === 'DAY-TO-DAY' ? 'DTD' : i.status[0] + i.status.slice(1).toLowerCase())}</span>`).join('') : (((D.meta.sources || {}).injuries || {}).ok === false ? 'Injury data not loaded' : 'No notable injuries listed')}</div></div>`;
       }).join('') || '<div class="empty">No games on the loaded slate.</div>'}</div>`;
 
+      const next = D.tomorrowGames || [];
+      const nextSource = (D.meta.sources || {}).tomorrow_schedule;
+      const nextDate = D.tomorrowDate ? new Date(D.tomorrowDate + 'T12:00:00').toLocaleDateString([], {weekday:'long',month:'short',day:'numeric'}) : '';
+      h += sec("Tomorrow's games", nextDate + (nextSource?.ok ? ' · ' + next.length + ' games' : ' · schedule unavailable'));
+      h += '<div class="grid g3">' + (next.map(g => '<div class="card"><div class="game"><b>'+esc(g.away)+' @ '+esc(g.home)+'</b><span class="tipt">'+esc(tipTime(g.tip_utc,g.status))+'</span></div><div class="small muted">Upcoming matchup · local time</div></div>').join('') || '<div class="empty">'+(nextSource?.ok ? 'No games scheduled.' : 'Next-day schedule has not loaded yet.')+'</div>') + '</div>';
+
       h += sec('Props of the day', ranked.length ? 'Ranked by rating, which blends edge, consistency, sample size, minutes and matchup. Not a probability.' : '',
         ranked.length ? `<button class="btn sm" type="button" data-act="saveTop">Save top ${Math.min(10, ranked.length)} to tracker</button>` : '');
       if (ranked.length) h += `<div class="grid g2">${ranked.slice(0, 10).map((x, i) => propCard(x, i + 1)).join('')}</div>`;
