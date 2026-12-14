@@ -184,8 +184,19 @@ def fetch_logs(season: str):
     if not games:
         raise ValueError("ESPN returned no completed regular-season games")
 
+    cache_dir = os.path.join('.nba-cache', season)
+    os.makedirs(cache_dir, exist_ok=True)
+
     def box(item):
         gid, (d, event) = item
+        cache_path = os.path.join(cache_dir, gid + '.json')
+        try:
+            with open(cache_path, encoding='utf-8') as f:
+                cached = json.load(f)
+            if len({r['TEAM_ABBREVIATION'] for r in cached}) == 2:
+                return cached
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
         comp = event["competitions"][0]["competitors"]
         sides = {str(c["team"]["id"]): c for c in comp}
         j = retry(lambda: get_json(base + "/summary", {"event": gid}, timeout=25), gid, tries=2)
@@ -222,6 +233,9 @@ def fetch_logs(season: str):
                         FG3A=tha, OREB=int(v["OREB"]), DREB=int(v["DREB"])))
         if len({r["TEAM_ABBREVIATION"] for r in rows}) != 2:
             raise ValueError("Incomplete ESPN box score " + gid)
+        with open(cache_path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(rows, f, separators=(',', ':'))
+        os.replace(cache_path + '.tmp', cache_path)
         return rows
 
     log(f"  ESPN: fetching {len(games)} completed games")
