@@ -326,7 +326,31 @@
   App.tabs.splice(App.tabs.length-1,0,['favorites','Favorites'],['accuracy','Accuracy']);
   App.views.games={render(root){
     const D=S.D, games=[...D.games.map(g=>({...g,day:'Today'})),...(D.tomorrowGames||[]).map(g=>({...g,day:'Tomorrow'}))];
-    root.innerHTML='<div class="sec"><h1>Game Center</h1><span class="hint">Today and tomorrow</span></div><div class="grid g3">'+games.map((g,i)=>'<button class="card ap-game" data-game="'+i+'"><small>'+g.day+'</small><div class="ap-match">'+teamLogo(g.away)+'<b>'+esc(g.away)+'</b><span>@</span><b>'+esc(g.home)+'</b>'+teamLogo(g.home)+'</div><small>'+esc(App.tipTime(g.tip_utc,g.status))+'</small></button>').join('')+'</div><div id="apGameDetail" class="mt"></div>';
+    root.innerHTML='<div class="sec"><h1>Game Center</h1><span class="hint">Today and tomorrow · live ESPN scores</span></div><div class="card ap-live-toolbar"><span id="apLiveStatus" role="status">Connecting to scoreboard…</span><button class="btn" id="apLiveRefresh">Refresh scores</button></div><div class="grid g3">'+games.map((g,i)=>'<button class="card ap-game" data-game="'+i+'"><small>'+g.day+'</small><div class="ap-match">'+teamLogo(g.away)+'<b>'+esc(g.away)+'</b><span>@</span><b>'+esc(g.home)+'</b>'+teamLogo(g.home)+'</div><div class="ap-live-score" data-live-score="'+esc(g.id)+'">—</div><small data-live-clock="'+esc(g.id)+'">'+esc(App.tipTime(g.tip_utc,g.status))+'</small></button>').join('')+'</div><div id="apGameDetail" class="mt"></div>';
+    const status=root.querySelector('#apLiveStatus'), refresh=root.querySelector('#apLiveRefresh');
+    if(App.liveScoreTimer)clearInterval(App.liveScoreTimer);
+    let busy=false;
+    const update=async()=>{if(busy||!status.isConnected)return;busy=true;refresh.disabled=true;
+      try{
+        const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+        const part=k=>day.find(x=>x.type===k).value;
+        const res=await fetch('https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates='+part('year')+part('month')+part('day'),{cache:'no-store'});
+        if(!res.ok)throw new Error('Scoreboard HTTP '+res.status);
+        const data=await res.json(), events=new Map((data.events||[]).map(e=>[String(e.id),e]));
+        for(const node of root.querySelectorAll('[data-live-score]')){
+          const e=events.get(node.dataset.liveScore);if(!e)continue;
+          const c=e.competitions?.[0], away=c?.competitors?.find(t=>t.homeAway==='away'),home=c?.competitors?.find(t=>t.homeAway==='home'),st=e.status||c?.status;
+          if(!away||!home)continue;
+          node.textContent=st?.type?.state==='pre'?'—':String(away.score??'—')+' – '+String(home.score??'—');
+          node.classList.toggle('ap-live-active',st?.type?.state==='in');
+          const clock=[...root.querySelectorAll('[data-live-clock]')].find(x=>x.dataset.liveClock===node.dataset.liveScore);
+          if(clock)clock.textContent=st?.type?.shortDetail||st?.type?.detail||'Scheduled';
+        }
+        status.textContent='ESPN scoreboard · updated '+new Date().toLocaleTimeString();
+      }catch(e){status.textContent='Live scoreboard unavailable · showing last available information';}
+      finally{busy=false;refresh.disabled=false;}
+    };
+    refresh.onclick=update;update();App.liveScoreTimer=setInterval(()=>{if(!status.isConnected){clearInterval(App.liveScoreTimer);return;}update();},30000);
     const detail=root.querySelector('#apGameDetail');
     const show=g=>{detail.innerHTML='<div class="sec"><h2>'+esc(g.away+' @ '+g.home)+'</h2><span class="hint">Players in loaded season logs, not confirmed lineups</span></div><div class="grid g2">'+[g.away,g.home].map(t=>'<div class="card"><h2 class="ap-match">'+teamLogo(t)+esc(t)+'</h2>'+[...D.players.values()].filter(p=>p.team===t).sort((a,b)=>b.seasonMin-a.seasonMin).map(p=>'<button class="ap-roster" data-ap-player="'+esc(p.id)+'">'+portrait(p)+'<span><b>'+esc(p.name)+'</b><small>'+esc(D.injByPid.get(p.id)?.status||'')+'</small></span><span>'+f1(E.mean(p.logs.slice(0,10).map(l=>l.PTS)))+' PTS</span></button>').join('')+'</div>').join('')+'</div>';bindPlayers(detail);};
     root.querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>show(games[Number(b.dataset.game)]));if(games.length)show(games[0]);else detail.textContent='No scheduled games in loaded data.';
