@@ -189,17 +189,20 @@
       h += sec("Tomorrow's games", nextDate + (nextSource?.ok ? ' · ' + next.length + ' games' : ' · schedule unavailable'));
       h += '<div class="grid g3">' + (next.map(g => '<div class="card"><div class="game"><b>'+esc(g.away)+' @ '+esc(g.home)+'</b><span class="tipt">'+esc(tipTime(g.tip_utc,g.status))+'</span></div><div class="small muted">Upcoming matchup · local time</div></div>').join('') || '<div class="empty">'+(nextSource?.ok ? 'No games scheduled.' : 'Next-day schedule has not loaded yet.')+'</div>') + '</div>';
 
-      h += sec('Props of the day', ranked.length ? 'Ranked by rating, which blends edge, consistency, sample size, minutes and matchup. Not a probability.' : '',
-        ranked.length ? `<button class="btn sm" type="button" data-act="saveTop">Save top ${Math.min(10, ranked.length)} to tracker</button>` : '');
-      if (ranked.length) h += `<div class="grid g2">${ranked.slice(0, 10).map((x, i) => propCard(x, i + 1)).join('')}</div>`;
-      else h += `<div class="card"><b>${S.lines.length ? 'Nothing cleared the filters.' : 'Add today\'s PrizePicks lines to rank props.'}</b><p class="muted" style="margin:6px 0 10px">PrizePicks has no public data feed, so lines are entered by you. Paste them straight from the app, one prop per line.${D.odds.length ? ' Or start from the ' + D.odds.length + ' sportsbook reference lines in your data file.' : ''}</p>
-        <div class="btns"><button class="btn pri" type="button" data-act="go" data-tab="props">Add lines</button>${D.odds.length ? '<button class="btn" type="button" data-act="useBook">Use sportsbook reference lines</button>' : ''}</div></div>`;
-
-      if (ranked.length) {
-        const best = (side) => ranked.filter((x) => x.A.side === side).sort((a, b) => b.A.prob - a.A.prob).slice(0, 5);
-        const list = (arr) => arr.length ? arr.map((x) => miniRow(openAttrs(x) + ' role="button"', esc(x.A.P.name) + ' · ' + esc(x.A.S.label) + ' ' + f1(x.A.line), `${esc(matchup(x.A))} · hit ${hitTxt(x.A, 10)} last 10 · projects ${f1(x.A.proj)}`, `<b>${pc(x.A.prob)}</b>`)).join('') : '<div class="small muted">None</div>';
-        h += sec('Highest-probability picks') + `<div class="grid g2"><div class="card"><div class="lbl" style="margin-bottom:6px">Best overs</div>${list(best('OVER'))}</div><div class="card"><div class="lbl" style="margin-bottom:6px">Best unders</div>${list(best('UNDER'))}</div></div>`;
-      }
+      h += sec('5 Featured Player Projections', 'Today’s scheduled players · model estimates, not betting recommendations');
+      const featured = (D.slate || []).filter(p => p.logs.length >= 10 && !['OUT','DOUBTFUL'].includes(D.injByPid.get(p.id)?.status)).map(p => {
+        const stat = E.STAT_BY_KEY.PTS;
+        const vals = p.logs.map(stat.f);
+        const avg = E.mean(vals);
+        const a = E.analyze(D,p,'PTS',avg);
+        return {p,a,avg,l5:E.mean(vals.slice(0,5)),l10:E.mean(vals.slice(0,10)),spread:E.sd(vals.slice(0,10)),ctx:E.slateContext(D,p)};
+      }).filter(x => x.a.ok && Number.isFinite(x.a.proj) && Number.isFinite(x.spread)).sort((a,b) => b.p.logs.length-a.p.logs.length || a.spread-b.spread || a.p.name.localeCompare(b.p.name)).slice(0,5);
+      h += '<div class="grid g2">' + (featured.map(x => {
+        const inj = D.injByPid.get(x.p.id);
+        const photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(x.p.id)+'.png';
+        return '<div class="card"><div style="display:flex;gap:12px;align-items:center"><img src="'+esc(photo)+'" alt="" width="80" height="60" style="object-fit:contain"><div><b>'+esc(x.p.name)+'</b><div class="small muted">'+esc(x.p.team+' '+(x.ctx.home?'vs ':'@ ')+x.ctx.opp)+'</div><div class="small muted">'+esc(tipTime(x.ctx.tip,x.ctx.status))+'</div></div></div><div style="font-size:28px;font-weight:700;margin:12px 0">'+f1(x.a.proj)+' <span class="small muted">projected points</span></div><div class="small">Last 5: '+f1(x.l5)+' · Last 10: '+f1(x.l10)+' · Season: '+f1(x.avg)+'</div><div class="small muted">Last 10 standard deviation: '+f1(x.spread)+' · '+x.p.logs.length+' games</div><div class="small muted">'+esc(inj?inj.status:((D.meta.sources||{}).injuries?.ok?'No listed injury':'Injury report unavailable'))+'</div></div>';
+      }).join('') || '<div class="empty">Not enough player history on the loaded slate.</div>') + '</div>';
+      h += '<p class="small muted">Featured by sample size, then recent scoring consistency. Projections are estimates, not guarantees.</p>';
 
       const tb = E.trendBoard(D), mb = E.matchupBoard(D);
       const trow = (r) => miniRow(`data-act="open" data-pid="${esc(r.P.id)}" data-key="${r.key}" data-line="${Math.floor(r.season) + 0.5}" tabindex="0" role="button"`, esc(r.P.name) + ' · ' + esc(r.label), `last 5 avg ${f1(r.l5)} vs season ${f1(r.season)}`, `<b class="${r.z > 0 ? 'pos' : 'neg'}">${r.z > 0 ? '▲ +' : '▼ '}${(r.pct * 100).toFixed(0)}%</b>`);
