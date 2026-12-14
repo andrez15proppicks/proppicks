@@ -258,5 +258,47 @@
     });
   };
 
+
+  /* Player statistics directory */
+  App.tabs.splice(1, 0, ['players', 'Players']);
+  const playerUI = { query: '', id: '', stat: 'PTS', window: '10', venue: 'all' };
+  App.views.players = {
+    render(root) {
+      const D = S.D;
+      if (!D) { root.textContent = 'Player statistics are not loaded yet.'; return; }
+      const players = [...D.players.values()].sort((a,b) => a.name.localeCompare(b.name));
+      const photo = p => 'https://a.espncdn.com/i/headshots/nba/players/full/' + encodeURIComponent(p.id) + '.png';
+      root.innerHTML = '<div class="sec"><h1>Players</h1><span class="hint">ESPN player statistics</span></div><div class="card"><label for="playerSearch">Search by player or team</label><input id="playerSearch" placeholder="Search NBA players..." autocomplete="off"><div id="playerResults" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;max-height:320px;overflow:auto;margin-top:12px"></div></div><div id="playerProfile" style="margin-top:16px"></div>';
+      const search = root.querySelector('#playerSearch'), results = root.querySelector('#playerResults'), profile = root.querySelector('#playerProfile');
+      search.value = playerUI.query;
+      const wirePhotos = host => host.querySelectorAll('img').forEach(img => img.addEventListener('error', () => { img.style.visibility = 'hidden'; }, {once:true}));
+      const drawList = () => {
+        const query = E.normName(search.value);
+        playerUI.query = search.value;
+        const matches = players.filter(p => E.normName(p.name + ' ' + p.team).includes(query));
+        results.innerHTML = matches.slice(0,60).map(p => '<button type="button" class="btn" data-player="'+esc(p.id)+'" style="display:flex;align-items:center;gap:8px;text-align:left;white-space:normal;min-height:64px"><img loading="lazy" alt="" width="48" height="36" style="object-fit:contain" src="'+photo(p)+'"><span>'+esc(p.name)+'<br><small class="muted">'+esc(p.team)+'</small></span></button>').join('') || '<p>No matching players.</p>';
+        wirePhotos(results);
+        results.querySelectorAll('[data-player]').forEach(b => b.onclick = () => {playerUI.id=b.dataset.player; drawProfile();});
+      };
+      const drawProfile = () => {
+        const p = D.players.get(playerUI.id) || players[0];
+        if (!p) { profile.textContent='No player data available.'; return; }
+        playerUI.id=p.id;
+        const stat = E.STAT_BY_KEY[playerUI.stat] || E.STAT_BY_KEY.PTS;
+        const all = p.logs.filter(l => playerUI.venue==='all' || l.home===(playerUI.venue==='home'));
+        const rows = all.slice(0,playerUI.window==='all'?all.length:Number(playerUI.window));
+        const values = rows.map(stat.f);
+        const avg = values.length ? E.mean(values).toFixed(1) : '—';
+        const max = Math.max(1,...values);
+        const injury = D.injByPid.get(p.id);
+        const game = D.gameByTeam.get(p.team);
+        profile.innerHTML='<div class="card"><div style="display:flex;align-items:center;gap:16px"><img alt="'+esc(p.name)+'" width="112" height="84" style="object-fit:contain" src="'+photo(p)+'"><div><h2>'+esc(p.name)+'</h2><p class="muted">'+esc(p.team)+(game?' · '+(game.home?'vs ':'@ ')+esc(game.opp):'')+'</p><p>'+ (injury?esc(injury.status)+' · '+esc(injury.note||''):'No listed injury in loaded report')+'</p></div></div><div class="filters"><div class="fld"><label>Statistic</label><select id="pdStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,playerUI.stat)).join('')+'</select></div><div class="fld"><label>Games</label><select id="pdWin">'+['5','10','15','20','all'].map(n=>opt(n,n==='all'?'Season':'Last '+n,playerUI.window)).join('')+'</select></div><div class="fld"><label>Location</label><select id="pdVenue">'+['all','home','away'].map(n=>opt(n,n,playerUI.venue)).join('')+'</select></div></div><div class="tiles"><div class="tile"><div class="l">Average</div><div class="v">'+avg+'</div></div><div class="tile"><div class="l">Games</div><div class="v">'+rows.length+'</div></div><div class="tile"><div class="l">Highest</div><div class="v">'+(values.length?Math.max(...values):'—')+'</div></div></div><div style="overflow-x:auto"><div style="display:flex;align-items:end;gap:5px;height:180px;min-width:'+Math.max(240,rows.length*32)+'px">'+rows.slice().reverse().map(l=>'<div style="flex:1;min-width:24px;text-align:center"><small>'+stat.f(l)+'</small><div title="'+esc(l.date)+' '+esc(l.opp)+'" style="background:#6297cc;border-radius:4px 4px 0 0;height:'+Math.max(1,stat.f(l)/max*125)+'px"></div><small class="muted">'+esc(l.opp)+'</small></div>').join('')+'</div></div><div class="tscroll"><table class="t"><thead><tr><th>Date</th><th>Opponent</th><th>Minutes</th><th>'+esc(stat.label)+'</th></tr></thead><tbody>'+rows.map(l=>'<tr><td>'+esc(l.date)+'</td><td>'+(l.home?'vs ':'@ ')+esc(l.opp)+'</td><td>'+l.MIN+'</td><td>'+stat.f(l)+'</td></tr>').join('')+'</tbody></table></div></div>';
+        wirePhotos(profile);
+        for(const [id,key] of [['pdStat','stat'],['pdWin','window'],['pdVenue','venue']]) profile.querySelector('#'+id).onchange=e=>{playerUI[key]=e.target.value;drawProfile();};
+      };
+      search.oninput=drawList; drawList(); drawProfile();
+    }
+  };
+
   App.boot();
 })();
