@@ -276,49 +276,36 @@ def tip_from_status(day: dt.date, status: str):
 
 
 def fetch_schedule(day: dt.date):
-    """Games on `day` (ET date). Returns (games, source_name). Tries three sources."""
+    """Get the game slate without depending on stats.nba.com."""
     errors = []
     try:
-        from nba_api.stats.endpoints import scoreboardv2
-        from nba_api.stats.static import teams as static_teams
-        tmap = {t["id"]: t["abbreviation"] for t in static_teams.get_teams()}
-        sb = retry(lambda: scoreboardv2.ScoreboardV2(game_date=day.strftime("%m/%d/%Y"), timeout=60), "scoreboard")
-        out = []
-        for r in sb.game_header.get_data_frame().to_dict("records"):
-            status = str(r.get("GAME_STATUS_TEXT", "")).strip()
-            out.append({"id": str(r["GAME_ID"]), "away": tmap.get(r["VISITOR_TEAM_ID"]),
-                        "home": tmap.get(r["HOME_TEAM_ID"]), "tip_utc": tip_from_status(day, status), "status": status})
-        out = [g for g in out if g["home"] and g["away"]]
-        return out, "NBA Stats scoreboard (stats.nba.com via nba_api)"
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"stats scoreboard: {type(e).__name__}")
-    try:
-        from nba_api.live.nba.endpoints import scoreboard
-        sb = scoreboard.ScoreBoard(timeout=30).get_dict()["scoreboard"]
-        if sb.get("gameDate") == day.isoformat():
-            out = [{"id": g["gameId"], "away": g["awayTeam"]["teamTricode"], "home": g["homeTeam"]["teamTricode"],
-                    "tip_utc": g.get("gameTimeUTC"), "status": g.get("gameStatusText", "")} for g in sb["games"]]
-            return out, "NBA live scoreboard (cdn.nba.com via nba_api)"
-        errors.append("live scoreboard is for a different date")
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"live scoreboard: {type(e).__name__}")
-    try:
         j = get_json("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
-                     params={"dates": day.strftime("%Y%m%d")})
+                     params={"dates": day.strftime("%Y%m%d")}, timeout=15)
         out = []
         for ev in j.get("events", []):
             comp = ev["competitions"][0]
             side = {c["homeAway"]: ESPN_ALIASES.get(c["team"]["abbreviation"], c["team"]["abbreviation"])
                     for c in comp["competitors"]}
-            tip = ev.get("date")
-            if tip and len(tip) == 17:  # 2026-12-14T00:30Z
-                tip = tip[:-1] + ":00Z"
-            out.append({"id": str(ev["id"]), "away": side.get("away"), "home": side.get("home"), "tip_utc": tip,
+            out.append({"id": str(ev["id"]), "away": side.get("away"), "home": side.get("home"),
+                        "tip_utc": ev.get("date"),
                         "status": ev.get("status", {}).get("type", {}).get("shortDetail", "")})
         return [g for g in out if g["home"] and g["away"]], "ESPN scoreboard (unofficial)"
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"ESPN scoreboard: {type(e).__name__}")
+    except Exception as e:
+        errors.append(f"ESPN scoreboard: {type(e).__name__}: {e}")
+    try:
+        from nba_api.live.nba.endpoints import scoreboard
+        sb = scoreboard.ScoreBoard(timeout=15).get_dict()["scoreboard"]
+        if sb.get("gameDate") == day.isoformat():
+            out = [{"id": g["gameId"], "away": g["awayTeam"]["teamTricode"],
+                    "home": g["homeTeam"]["teamTricode"],
+                    "tip_utc": g.get("gameTimeUTC"), "status": g.get("gameStatusText", "")}
+                   for g in sb["games"]]
+            return out, "NBA CDN live scoreboard"
+        errors.append("NBA live scoreboard has another date")
+    except Exception as e:
+        errors.append(f"NBA live scoreboard: {type(e).__name__}: {e}")
     raise RuntimeError("; ".join(errors))
+
 
 
 def team_abbr_by_name():
