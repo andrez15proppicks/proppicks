@@ -196,7 +196,7 @@
     render(root) {
       const D = S.D, src = D ? D.meta.sources || {} : {}, cl = St.cloud;
       const cloudTxt = cl.state === 'on' ? 'Signed in. Your data file and tracker sync across your devices.' : cl.state === 'connecting' ? 'Connecting…' : cl.state === 'error' ? 'Sync unavailable (' + esc(cl.msg) + '). Everything still works on this device.' : esc(cl.msg || 'Sync is off. Data stays on this device.');
-      const status = (v) => (!v ? '<span class="chip">Not in file</span>' : v.ok ? '<span class="chip good">✓ Loaded</span>' : '<span class="chip bad">✕ Failed</span>');
+      const status = (v) => (v?.cached ? '<span class="chip warn">Cached</span>' : !v ? '<span class="chip">Not in file</span>' : v.ok ? '<span class="chip good">✓ Loaded</span>' : '<span class="chip bad">✕ Failed</span>');
       const rowSrc = (k) => { const v = src[k]; return `<tr><td style="text-align:left"><b>${esc(App.SRC_LABEL[k])}</b><div class="small muted">${esc(v && v.name ? v.name : SRC_NOTE[k])}</div></td><td>${status(v)}</td><td>${v && v.fetched_at ? esc(clock(v.fetched_at)) + '<div class="small muted">' + esc(ago(v.fetched_at)) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${esc(v ? (v.ok ? v.detail || '' : v.error || '') : D ? 'Not collected' : 'No file loaded')}</td></tr>`; };
       root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Data</h1><span class="hint">Where every number comes from</span></div>
       <label class="drop" id="drop" for="file" tabindex="0"><b>${D ? 'Replace data file' : 'Upload nba_data.json'}</b><div class="muted small" style="margin-top:4px">Tap to choose the file, or drop it here</div><input type="file" id="file" accept=".json,application/json" hidden></label>
@@ -204,7 +204,7 @@
       <div class="sec"><h2>Data sources</h2><span class="hint">${D ? 'File built ' + esc(clock(D.meta.generated_at)) + ' (' + esc(ago(D.meta.generated_at)) + ')' : 'Nothing loaded yet'}</span></div>
       <div class="card tscroll"><table class="t"><thead><tr><th>Category</th><th>Status</th><th>Last updated</th><th>Detail</th></tr></thead><tbody>${SRC_ORDER.map(rowSrc).join('')}
         <tr><td style="text-align:left"><b>PrizePicks lines</b><div class="small muted">No public feed. Entered by you.</div></td><td><span class="chip ${S.lines.length ? 'good' : ''}">${S.lines.length ? '✓ ' + S.lines.length + ' entered' : 'None yet'}</span></td><td>${S.linesMeta.ts ? esc(clock(new Date(S.linesMeta.ts).toISOString())) + '<div class="small muted">' + esc(ago(new Date(S.linesMeta.ts).toISOString())) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${S.linesMeta.src === 'book' ? 'Sportsbook reference lines, not PrizePicks lines' : 'Typed or pasted by you'}</td></tr></tbody></table></div>
-      <p class="small muted">Nothing here refreshes by itself. This page cannot reach the internet, so it only shows what your data file contained at the time it was built. Press the status dot at the top to return here.</p>
+      <div class="card mt"><div class="sec"><h2>Automatic refresh</h2><button class="btn pri sm" id="refreshNow" type="button">Check for updates</button></div><p class="small muted">New hosted stats are scheduled about every 30 minutes. The open dashboard checks every 2 minutes; active research stays in place until you navigate or apply the update.</p><p class="small" id="refreshStatus" aria-live="polite"></p></div>
       <div class="sec"><h2>Get fresh data</h2></div>
       <div class="card"><ol class="steps"><li>On a computer, install Python, then run <code>pip install nba_api pandas requests</code> once.</li><li>Copy the script below into a file called <code>fetch_nba_data.py</code> and run <code>python fetch_nba_data.py</code>. It takes about a minute and creates <b>nba_data.json</b>.</li><li>Upload that file above. Run it again on game days for current injuries and results.</li></ol>
         <div class="btns mt"><button class="btn pri" type="button" id="cpScript">Copy the script</button></div><div id="cpMsg" class="small mt"></div>
@@ -212,6 +212,11 @@
         <details style="margin-top:10px"><summary class="small">No computer? Using Google Colab</summary><p class="small muted" style="margin:8px 0">Paste the script into a Colab cell, put <code>!pip install nba_api</code> above it, and run. The file downloads automatically. NBA servers sometimes block cloud notebooks. If it fails with a timeout, run it on a home computer instead.</p></details></div>
       <div class="sec"><h2>Storage</h2></div>
       <div class="card"><div class="small">${cloudTxt}</div><div class="btns mt"><button class="btn ghost" type="button" id="clr">Clear stored data file and lines</button></div><div id="clrMsg" class="small mt"></div></div>`;
+      App.profile?.updateRefreshStatus();
+      q(root, 'refreshNow').onclick = async () => {
+        const b = q(root, 'refreshNow'); b.disabled = true; b.textContent = 'Checking…';
+        try { await App.refreshHosted({ force: true }); } finally { if (b.isConnected) { b.disabled = false; b.textContent = 'Check for updates'; } App.profile?.updateRefreshStatus(); }
+      };
       const msg = q(root, 'upMsg');
       const take = async (f) => {
         if (!f) return; msg.innerHTML = '<span class="muted">Reading…</span>';
@@ -318,6 +323,13 @@
   const readLocal=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))||f;}catch(e){return f;}};
   const saveLocal=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
   const favorites=new Set(readLocal('ap-favorites',[]));
+  App.getPersonalLists = () => ({ favorites: [...favorites], comparison: compactComparison.slice() });
+  App.restorePersonalLists = (lists) => {
+    favorites.clear(); lists.favorites.forEach(id => favorites.add(id));
+    compactComparison.splice(0, compactComparison.length, ...lists.comparison);
+    saveLocal('ap-favorites', [...favorites]);
+    saveLocal('ap-comparison', compactComparison);
+  };
   const portrait=p=>'<img class="ap-portrait" loading="lazy" alt="" src="https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png" onerror="this.hidden=true">';
   const teamLogo=t=>'<img class="ap-team" alt="" src="https://a.espncdn.com/i/teamlogos/nba/500/'+encodeURIComponent(({GSW:'gs',NYK:'ny',NOP:'no',SAS:'sa',UTA:'utah',WAS:'was',BKN:'bkn'})[t]||String(t).toLowerCase())+'.png" onerror="this.hidden=true">';
   const openPlayer=id=>{S.az.pid=String(id);S.az.line='';App.go('players');};
@@ -410,5 +422,6 @@
     root.innerHTML='<div class="sec"><h1>Player Trends</h1><span class="hint">Recent performance compared with earlier games</span></div><div class="card filters"><select id="trendStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select><select id="trendWindow"><option value="5">Last 5</option><option value="10">Last 10</option></select></div><div id="trendResults" class="grid g2 mt"></div>';
     const draw=()=>{const d=E.STAT_BY_KEY[root.querySelector('#trendStat').value],n=Number(root.querySelector('#trendWindow').value);const rows=[...S.D.players.values()].filter(p=>p.logs.length>=n+5).map(p=>{const v=p.logs.map(d.f),recent=E.mean(v.slice(0,n)),earlier=E.mean(v.slice(n));return {p,recent,earlier,delta:recent-earlier};}).filter(x=>Number.isFinite(x.delta));const list=root.querySelector('#trendResults');list.innerHTML=[['Rising',1],['Falling',-1]].map(([label,dir])=>'<div class="card"><h2>'+label+'</h2>'+rows.filter(x=>dir*x.delta>0).sort((a,b)=>dir*(b.delta-a.delta)).slice(0,12).map(x=>'<button class="ap-roster" data-ap-player="'+esc(x.p.id)+'">'+portrait(x.p)+'<span><b>'+esc(x.p.name)+'</b><small>'+f1(x.recent)+' recent · '+f1(x.earlier)+' earlier</small></span><b class="'+(dir>0?'pos':'neg')+'">'+(dir>0?'+':'')+f1(x.delta)+'</b></button>').join('')+'</div>').join('');bindPlayers(list);};root.querySelectorAll('select').forEach(x=>x.onchange=draw);draw();
   }};
+  App.tabs.push(['profile', 'Profile']);
   App.boot();
 })();

@@ -110,16 +110,18 @@
       if (h > 12) out.push(['warn', `<b>This data is ${Math.round(h)} hours old.</b> Run the script again for fresh stats and injuries before relying on it.`]);
       const today = etDate();
       if (D.meta.slate_date < today) out.push(['warn', `<b>The loaded slate is from ${esc(D.meta.slate_date)}</b>, but today (US Eastern) is ${today}. Re-run the script to load today's games.`]);
-      for (const [k, v] of Object.entries(D.meta.sources || {})) if (v && v.cached) out.push(['warn', '<b>Using cached game statistics.</b> '+esc(v.detail||'')+' · '+esc(v.error||'')]); else if (v && v.ok === false) out.push(['warn', `<b>${esc(SRC_LABEL[k] || k)} did not load.</b> ${SRC_COST[k] || ''} <span class="muted">${esc(v.error || '')}</span>`]);
+      for (const [k, v] of Object.entries(D.meta.sources || {})) if (v && v.cached) out.push(['warn', '<b>Using cached '+esc(SRC_LABEL[k] || k)+'.</b> '+esc(v.detail||'')+(v.fetched_at?' · observed '+esc(clock(v.fetched_at)):'')+' · '+esc(v.error||'')]); else if (v && v.ok === false) out.push(['warn', `<b>${esc(SRC_LABEL[k] || k)} did not load.</b> ${SRC_COST[k] || ''} <span class="muted">${esc(v.error || '')}</span>`]);
       if (!D.games.length && !((D.meta.sources || {}).schedule || {}).error) out.push(['info', 'No games on the loaded slate. It may be an off day, or the slate date is wrong.']);
     }
     $('#banners').innerHTML = out.map(([t, h]) => `<div class="banner ${t}">${h}</div>`).join('');
   }
   function fresh() {
     const D = S.D, dot = $('#freshDot'), tx = $('#freshTxt');
+    if (S.pendingStats) { dot.className = 'dot good'; tx.textContent = 'New stats available'; return; }
     if (!D) { dot.className = 'dot'; tx.textContent = 'No data loaded'; return; }
     const h = (Date.now() - Date.parse(D.meta.generated_at)) / 36e5;
-    dot.className = 'dot ' + (h < 6 ? 'good' : h < 24 ? 'warn' : 'bad');
+    const degraded = Object.values(D.meta.sources || {}).some(v => v && v.ok === false && v.name && !/Odds API/.test(v.name));
+    dot.className = 'dot ' + (D.meta.synthetic || degraded ? 'warn' : h < 1 ? 'good' : h < 4 ? 'warn' : 'bad');
     tx.textContent = 'Stats ' + ago(D.meta.generated_at) + (D.meta.synthetic ? ' · TEST DATA' : '');
   }
   function renderTabs() {
@@ -132,13 +134,13 @@
       <div class="btns" style="margin-top:14px"><button class="btn pri" type="button" data-act="go" data-tab="data">Go to the Data tab</button></div></div>`;
   }
   function render() {
-    fresh(); banners(); renderTabs();
+    fresh(); banners(); renderTabs(); App.profile?.updateHeader();
     const root = $('#view'), v = App.views[S.tab] || App.views.today;
-    if (!S.D && !['data', 'tracker'].includes(S.tab)) return emptyState(root);
+    if (!S.D && !['data', 'tracker', 'profile'].includes(S.tab)) return emptyState(root);
     v.render(root);
     window.scrollTo(0, 0);
   }
-  function go(tab) { if (tab === 'analyzer') tab = 'players'; if (!App.views[tab]) tab = 'today'; S.tab = tab; if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
+  function go(tab) { if (tab === 'analyzer') tab = 'players'; if (!App.views[tab]) tab = 'today'; S.tab = tab; applyPendingStats(); App.profile?.savePreferences(); if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
   Object.assign(App, { render, go, banners, fresh });
 
   /* ---------------------------------------------------------------- events */
@@ -147,7 +149,8 @@
     $('#view').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-act][tabindex]')) { e.preventDefault(); e.target.click(); } });
     $('#tabs').addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) go(t.dataset.tab); });
     $('#fresh').addEventListener('click', () => go('data'));
-    window.addEventListener('hashchange', () => { const t = location.hash.slice(1) === 'analyzer' ? 'players' : location.hash.slice(1); if (t && t !== S.tab && App.views[t]) { S.tab = t; render(); } });
+    $('#profileButton').addEventListener('click', () => go('profile'));
+    window.addEventListener('hashchange', () => { const t = location.hash.slice(1) === 'analyzer' ? 'players' : location.hash.slice(1); if (t && t !== S.tab && App.views[t]) { S.tab = t; applyPendingStats(); App.profile?.savePreferences(); render(); } });
   }
   App.acts.go = (t) => go(t.dataset.tab);
   App.acts.open = (t) => { S.az = Object.assign(S.az, { pid: t.dataset.pid, key: t.dataset.key, line: t.dataset.line }); go('players'); };
@@ -305,24 +308,86 @@
     },
   };
 
+  /* ---------------------------------------------------------------- hosted stats refresh */
+  let refreshInFlight = null;
+  let ready = false;
+  S.refreshStatus = { checked: null, error: '' };
+  function applyPendingStats() {
+    if (!S.pendingStats) return false;
+    const next = S.pendingStats;
+    S.pendingStats = null;
+    if (S.D && Date.parse(next.data.meta.generated_at) <= Date.parse(S.D.meta.generated_at)) return false;
+    S.D = next.data;
+    S.dsNote = 'Auto-loaded from this site';
+    St.saveDataset(next.text, next.data.meta.generated_at).catch(() => {});
+    if (ready) gradeAll();
+    return true;
+  }
+  async function refreshHosted({ force = false, initial = false } = {}) {
+    if (refreshInFlight) {
+      await refreshInFlight;
+      if (force && applyPendingStats()) render();
+      return S.refreshStatus;
+    }
+    refreshInFlight = (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 25000);
+      try {
+        const r = await fetch('nba_data.json?t=' + Date.now(), { cache: 'no-store', signal: controller.signal });
+        if (!r.ok) throw Error('HTTP ' + r.status);
+        const text = await r.text(), raw = JSON.parse(text);
+        const generated = Date.parse(raw.meta?.generated_at);
+        if (!Number.isFinite(generated) || !raw.players || raw.meta.synthetic) throw Error('Invalid hosted stats file');
+        const current = Math.max(Date.parse(S.D?.meta.generated_at) || 0, Date.parse(S.pendingStats?.data.meta.generated_at) || 0);
+        if (generated > current) {
+          const data = E.loadDataset(raw);
+          if (!data.players.size) throw Error('Hosted stats file contains no players');
+          S.pendingStats = { data, text };
+        }
+        S.refreshStatus = { checked: Date.now(), error: '' };
+        // Keep active research forms, game selections and drafts intact.
+        if (initial || force || S.tab === 'today' && !$('#view').contains(document.activeElement)) {
+          const changed = applyPendingStats();
+          if (changed && !initial) {
+            const y = window.scrollY;
+            render();
+            window.scrollTo(0, y);
+          }
+        }
+      } catch (e) {
+        S.refreshStatus = { checked: Date.now(), error: 'Hosted refresh unavailable; existing stats retained.' };
+      } finally {
+        clearTimeout(timeout);
+        fresh();
+        App.profile?.updateRefreshStatus();
+      }
+      return S.refreshStatus;
+    })();
+    try { return await refreshInFlight; } finally { refreshInFlight = null; }
+  }
+  App.refreshHosted = refreshHosted;
   /* ---------------------------------------------------------------- boot */
   async function boot() {
     bindEvents();
     if (location.hash === '#analyzer') history.replaceState(null, '', '#players');
-    S.tab = (location.hash.slice(1) && App.views[location.hash.slice(1)]) ? location.hash.slice(1) : 'today';
     renderTabs();
     await St.init();
+    App.profile?.init();
+    const requestedTab = location.hash.slice(1);
+    if (requestedTab && App.views[requestedTab]) S.tab = requestedTab;
+    renderTabs();
     try { const ds = await St.getDataset(); if (ds) { S.D = E.loadDataset(JSON.parse(ds.text)); S.dsNote = 'Loaded from this device'; } } catch (e) { S.D = null; }
-    try { // hosted copy: pick up the newest nba_data.json published next to this page
-      const r = await fetch('nba_data.json?t=' + Date.now(), { cache: 'no-store' });
-      if (r.ok) { const text = await r.text(), raw = JSON.parse(text); if (raw.meta && raw.players && (!S.D || S.D.meta.generated_at < raw.meta.generated_at)) { S.D = E.loadDataset(raw); await St.saveDataset(text, raw.meta.generated_at); S.dsNote = 'Auto-loaded from this site'; } }
-    } catch (e) { /* not hosted, or no file yet */ }
     try { const L = await St.getLines(); S.lines = L.items || []; S.linesMeta = { ts: L.ts, src: L.src }; } catch (e) { /* none */ }
     try { S.track = await St.loadTracker(); } catch (e) { /* none */ }
     St.onTracker((list) => { S.track = list; if (['tracker', 'today'].includes(S.tab) && App.views[S.tab].onTrack) App.views[S.tab].onTrack(); });
+    // Show the saved dashboard immediately, even on a slow or offline connection.
+    ready = true;
     if (S.D) gradeAll();
     render();
     if (App.syncCloud) App.syncCloud();
+    refreshHosted({ force: true });
+    setInterval(() => { if (!document.hidden) refreshHosted(); }, 120000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshHosted(); });
   }
   App.boot = boot;
   setInterval(() => { fresh(); }, 60000);

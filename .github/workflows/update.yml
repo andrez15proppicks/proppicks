@@ -6,6 +6,7 @@ on:
     - cron: "30 11 * * *"   # 6:30 AM Central: yesterday's finished games
     - cron: "0 18 * * *"    # 12:00 PM Central: morning injury news
     - cron: "30 21 * * *"   # 3:30 PM Central: before tip-off
+    - cron: "17,47 * * * *" # stats-only refresh, twice per hour (UTC)
   workflow_dispatch:
   push:
     branches: [main]
@@ -19,6 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,16 +34,22 @@ jobs:
           restore-keys: nba-boxes-v1-
       - name: Check JavaScript and Python syntax
         run: |
-          for file in app.js views.js engine.js charts.js store.js; do node --check "$file"; done
+          for file in app.js views.js engine.js charts.js store.js profile.js; do node --check "$file"; done
           python -m py_compile fetch_nba_data.py
       - name: Build nba_data.json
         env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-        run: python fetch_nba_data.py --out site_out_nba_data.json
+          ODDS_API_KEY: ${{ github.event.schedule != '17,47 * * * *' && secrets.ODDS_API_KEY || '' }}
+          FAST_REFRESH: ${{ github.event.schedule == '17,47 * * * *' }}
+        run: |
+          if [ "$FAST_REFRESH" = "true" ]; then
+            python fetch_nba_data.py --out site_out_nba_data.json --skip-odds --reuse-odds-cache
+          else
+            python fetch_nba_data.py --out site_out_nba_data.json
+          fi
       - name: Assemble site
         run: |
           mkdir _site
-          cp index.html app.css engine.js charts.js store.js app.js views.js fetch_nba_data.txt _site/
+          cp index.html app.css engine.js charts.js store.js app.js profile.js views.js fetch_nba_data.txt _site/
           cp site_out_nba_data.json _site/nba_data.json
       - uses: actions/upload-pages-artifact@v3
         with:

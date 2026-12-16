@@ -76,7 +76,7 @@ ESPN_ALIASES = {"GS": "GSW", "NY": "NYK", "SA": "SAS", "NO": "NOP", "WSH": "WAS"
 
 # --------------------------------------------------------------------------- helpers
 def log(msg: str) -> None:
-    print(msg, flush=True)
+    print(msg.replace(ODDS_API_KEY, "[redacted]") if ODDS_API_KEY else msg, flush=True)
 
 
 def now_utc() -> dt.datetime:
@@ -173,11 +173,34 @@ def fetch_logs(season: str):
         dates.append(day)
         day += dt.timedelta(days=1)
 
+    # Historical daily event lists are stable after the games are complete.
+    # Always re-query the last three days, and never cache an incomplete slate.
+    board_dir = os.path.join(".nba-cache", "scoreboards", season)
+    os.makedirs(board_dir, exist_ok=True)
+    cutoff = dt.datetime.now(et_tz()).date() - dt.timedelta(days=3)
+
     def events(d):
+        path = os.path.join(board_dir, d.isoformat() + ".json")
+        if d < cutoff:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    cached = json.load(f)
+                if isinstance(cached, list):
+                    return [(d, e) for e in cached]
+            except (OSError, ValueError, TypeError):
+                pass
         j = retry(lambda: get_json(base + "/scoreboard", {"dates": d.strftime("%Y%m%d"), "limit": 100}, timeout=20), str(d), tries=2)
-        return [(d, e) for e in j.get("events", [])
-                if e.get("season", {}).get("type") == 2
-                and e.get("status", {}).get("type", {}).get("completed")]
+        if not isinstance(j.get("events"), list):
+            raise ValueError("Invalid ESPN scoreboard response")
+        regular = [e for e in j["events"] if e.get("season", {}).get("type") == 2]
+        completed = [e for e in regular if e.get("status", {}).get("type", {}).get("completed")]
+        if d < cutoff and len(regular) == len(completed):
+            # Only retain fields required for completed-game box-score collection.
+            compact = [{"id": e["id"], "competitions": [{"competitors": e["competitions"][0]["competitors"]}]} for e in completed]
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(compact, f, separators=(",", ":"))
+            os.replace(path + ".tmp", path)
+        return [(d, e) for e in completed]
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         games = {str(e["id"]): (d, e) for batch in pool.map(events, dates) for d, e in batch}
@@ -507,6 +530,7 @@ def main(argv=None) -> int:
     ap.add_argument("--date", help="slate date YYYY-MM-DD (default: today, US Eastern)")
     ap.add_argument("--out", default="nba_data.json")
     ap.add_argument("--skip-odds", action="store_true", help="do not call The Odds API even if a key is set")
+    ap.add_argument("--reuse-odds-cache", action="store_true", help="retain today's last observed reference snapshot without querying the provider")
     ap.add_argument("--min-games", type=int, default=3, help="drop players with fewer games this season")
     args, _ = ap.parse_known_args(argv)  # parse_known_args: harmless inside notebooks
 
@@ -590,16 +614,35 @@ def main(argv=None) -> int:
 
     log("4/5 Sportsbook reference lines...")
     odds_rows = []
+    odds_cache = os.path.join(".nba-cache", "reference", day.isoformat() + ".json")
     if ODDS_API_KEY and not args.skip_odds:
         try:
             odds_rows, n_events = fetch_odds(ODDS_API_KEY, day)
             sources["odds"] = {"name": "The Odds API: US sportsbook player props (reference only, not PrizePicks)",
                                "ok": True, "fetched_at": iso(now_utc()),
                                "detail": f"{len(odds_rows)} lines across {n_events} games"}
+            try:
+                os.makedirs(os.path.dirname(odds_cache), exist_ok=True)
+                with open(odds_cache + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump({"rows": odds_rows, "source": sources["odds"]}, f, separators=(",", ":"))
+                os.replace(odds_cache + ".tmp", odds_cache)
+            except OSError:
+                log("  Reference snapshot cache unavailable")
         except Exception as e:  # noqa: BLE001
             sources["odds"] = {"name": "The Odds API", "ok": False, "fetched_at": iso(now_utc()),
-                               "error": f"{type(e).__name__}: {str(e)[:160]}"}
-            log(f"  odds unavailable: {e}")
+                               "error": f"{type(e).__name__}: reference request failed"}
+            log(f"  odds unavailable: {type(e).__name__}")
+    elif args.reuse_odds_cache:
+        try:
+            with open(odds_cache, encoding="utf-8") as f:
+                snapshot = json.load(f)
+            if not isinstance(snapshot.get("rows"), list) or not snapshot.get("source", {}).get("fetched_at"):
+                raise ValueError("Invalid reference cache")
+            odds_rows = snapshot["rows"]
+            sources["odds"] = {**snapshot["source"], "cached": True,
+                               "detail": "Previously observed reference data; not refreshed in this stats-only run"}
+        except (OSError, ValueError, TypeError, KeyError):
+            log("  No same-day cached reference data; stats-only refresh")
     else:
         log("  skipped (no ODDS_API_KEY set)")
 

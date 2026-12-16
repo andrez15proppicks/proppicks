@@ -27,7 +27,7 @@
   });
   const kvSet = (k, v) => new Promise((res) => {
     mem[k] = v;
-    if (!idb) { try { if (k !== 'dataset') localStorage.setItem('npl:' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } return res(false); }
+    if (!idb) { try { localStorage.setItem('npl:' + k, JSON.stringify(v)); return res(true); } catch (e) { return res(false); } }
     try { const t = idb.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(true); t.onerror = () => res(false); } catch (e) { res(false); }
   });
   const kvDel = (k) => new Promise((res) => {
@@ -139,6 +139,6 @@
   }
   async function clearLocal() { await Promise.all(['dataset', 'lines'].map(kvDel)); }
 
-  window.Store = { init, cloud, onCloud, getDataset, saveDataset, cloudDatasetMeta, cloudSaveDataset, cloudLoadDataset, getLines, saveLines,
+  window.Store = { init, storageAvailable: () => { if (idb) return true; try { localStorage.setItem('npl:probe', '1'); localStorage.removeItem('npl:probe'); return true; } catch(e) { return false; } }, cloud, onCloud, getDataset, saveDataset, cloudDatasetMeta, cloudSaveDataset, cloudLoadDataset, getLines, saveLines,
     loadTracker, onTracker, startTrackerSync, putEntry, removeEntry, replaceAllEntries, download, clearLocal, entries: () => entries.slice() };
 })();
