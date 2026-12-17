@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 concurrency:
@@ -35,10 +35,11 @@ jobs:
           restore-keys: nba-boxes-v1-
       - name: Check JavaScript and Python syntax
         run: |
-          for file in app.js views.js engine.js charts.js store.js profile.js reference.js; do node --check "$file"; done
+          for file in app.js views.js engine.js charts.js store.js profile.js reference.js top5_archive.js; do node --check "$file"; done
           python -m py_compile fetch_nba_data.py sportsgameodds.py
           python -m unittest discover -s tests -p 'test_sportsgameodds.py'
           node tests/test_reference.js
+          node tests/test_top5_archive.js
       - name: Build nba_data.json
         env:
           ODDS_API_KEY: ${{ github.event.schedule != '17,47 * * * *' && github.event.schedule != '13 1,23 * * *' && secrets.ODDS_API_KEY || '' }}
@@ -59,10 +60,30 @@ jobs:
           else
             python sportsgameodds.py --dataset site_out_nba_data.json --page sportsbook.html --auto
           fi
+      - name: Record and grade daily Top 5 history
+        run: |
+          archive="$RUNNER_TEMP/top5-history"
+          if git ls-remote --exit-code --heads origin top5-history > /dev/null; then
+            git fetch --no-tags origin refs/heads/top5-history
+            git worktree add --detach "$archive" FETCH_HEAD
+          else
+            status=$?
+            if [ "$status" -ne 2 ]; then exit "$status"; fi
+            git worktree add --detach "$archive" HEAD
+            git -C "$archive" switch --orphan top5-history
+          fi
+          mkdir -p "$archive/days"
+          touch "$archive/days/.gitkeep"
+          node top5_archive.js site_out_nba_data.json sportsbook.html "$archive/days" top5-history.html
+          git -C "$archive" add days
+          if ! git -C "$archive" diff --cached --quiet; then
+            git -C "$archive" -c user.name="AndrezPicks archive" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "Update daily Top 5 model results"
+            git -C "$archive" push origin HEAD:refs/heads/top5-history
+          fi
       - name: Assemble site
         run: |
           mkdir _site
-          cp index.html app.css engine.js charts.js store.js app.js profile.js reference.js views.js fetch_nba_data.txt sportsbook.html _site/
+          cp index.html app.css engine.js charts.js store.js app.js profile.js reference.js views.js fetch_nba_data.txt sportsbook.html top5-history.html _site/
           cp site_out_nba_data.json _site/nba_data.json
       - uses: actions/upload-pages-artifact@v3
         with:

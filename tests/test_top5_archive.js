@@ -1,0 +1,33 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),E=require('../engine.js'),A=require('../top5_archive.js');
+const NOW=Date.parse('2026-12-17T16:00:00Z'),date='2026-12-17',stamp='2026-12-17T15:59:00Z',tip='2026-12-18T00:00:00Z';
+const raw={meta:{slate_date:date,generated_at:stamp,cols:['MIN','PTS','REB'],sources:{sportsbook_display:{ok:true,slate_date:date,fetched_at:stamp,rows:6}}},games:[{id:'g',home:'ATL',away:'BOS',tip_utc:tip}],players:{}};
+for(let i=1;i<=6;i++)raw.players[i]={name:'Player '+i,team:'ATL',logs:Array.from({length:20},(_,j)=>['2026-11-'+String(30-j).padStart(2,'0'),'NYK',j%2,32,20+i+j%3,8])};
+const html='<section id="sgoSnapshot" data-slate="'+date+'" data-observed="'+stamp+'"></section><table><tbody id="rows">'+Array.from({length:6},(_,i)=>'<tr data-player="'+(i+1)+'" data-stat="PTS" data-tip="'+tip+'"><td>Name</td><td>ATL @ BOS</td><td>Points</td><td>12.5</td><td>—</td><td>—</td><td>—</td><td>2</td><td>Unknown</td></tr>').join('')+'</tbody></table>';
+const D=E.loadDataset(raw),day=A.capture(D,html,NOW);
+assert.equal(day.picks.length,5);
+assert.deepEqual(day.picks.map(p=>p.rating),E.distinctFeatured(E.rankFeatured(E.scoreProps(D,A.sportsbookRows(html,D)),NOW)).map(x=>x.A.conf));
+assert.equal(A.capture(D,html,NOW+9*3600000),null);
+assert.equal(A.capture(D,html.replace(stamp,'2026-12-17T15:58:00Z'),NOW),null);
+const copy=A.readDay(A.renderDay(day));
+assert.equal(copy.date,day.date);assert.equal(copy.picks.length,5);
+assert.deepEqual(copy.picks.map(p=>[p.pid,p.rating,p.line,p.side]),day.picks.map(p=>[p.pid,p.rating,p.line,p.side]));
+const [hit,miss,push,unknown]=copy.picks;
+hit.side='OVER';miss.side='OVER';push.side='UNDER';push.line=13;
+D.players.get(hit.pid).logs.unshift({date,opp:'BOS',home:true,MIN:30,PTS:20});
+D.players.get(miss.pid).logs.unshift({date,opp:'BOS',home:true,MIN:30,PTS:10});
+D.players.get(push.pid).logs.unshift({date,opp:'BOS',home:true,MIN:30,PTS:13});
+D.players.get(unknown.pid).logs.unshift({date,opp:'NYK',home:true,MIN:30,PTS:20});
+A.grade(D,copy);
+assert.deepEqual(copy.picks.map(p=>p.outcome),['HIT','MISS','PUSH','PENDING','PENDING']);
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'top5-test-'));
+try{
+ const dataset=path.join(tmp,'data.json'),sgo=path.join(tmp,'sportsbook.html'),dir=path.join(tmp,'days'),out=path.join(tmp,'history.html');
+ fs.writeFileSync(dataset,JSON.stringify(raw));fs.writeFileSync(sgo,html);
+ const initial=A.main(dataset,sgo,dir,out,NOW);
+ const later=A.main(dataset,sgo,dir,out,NOW+1000);
+ assert.equal(initial[0].captured,later[0].captured);
+ assert.equal(fs.readdirSync(dir).length,1);
+ assert.ok(fs.readFileSync(out,'utf8').includes('Recorded slates'));
+}finally{fs.rmSync(tmp,{recursive:true,force:true});}
+console.log('Top 5 archive tests passed: shared score, frozen snapshot, matching final results and unknown results.');

@@ -5,7 +5,7 @@ class FakeDate extends Date{constructor(...a){super(...(a.length?a:[now]));}stat
 const D={meta:{slate_date:'2026-12-17',generated_at:'2026-12-17T05:38:50Z',sources:{sportsbook_display:{slate_date:'2026-12-17',fetched_at:'2026-12-17T05:38:47Z',ok:true,rows:2}}},players:new Map([['42',{id:'42',team:'ATL'}]]),gameByTeam:new Map([['ATL',{tip:'2026-12-18T00:00:00Z'}]])};
 const mk=(key,tip,line)=>({dataset:{player:'42',stat:key,tip},querySelectorAll:()=>[{querySelector:()=>({getAttribute:()=> 'index.html?player=42#players'})},...['game','Points',line,'—','—','—','2','2026-12-17T05:37:00Z'].map(textContent=>({textContent}))]});
 const doc={querySelector:()=>({dataset:{slate:'2026-12-17',observed:'2026-12-17T05:38:47Z'}}),querySelectorAll:()=>[mk('PTS','2026-12-18T00:00:00Z','19.5'),mk('REB','2026-12-17T05:00:00Z','5.5')]};
-const win={Engine:{fmtN:String,STAT_BY_KEY:{PTS:{label:'Points'},REB:{label:'Rebounds'}}},Charts:{esc:String},Store:{},scrollTo(){}};
+const win={Engine:{...require('../engine.js'),fmtN:String,STAT_BY_KEY:{PTS:{label:'Points'},REB:{label:'Rebounds'}}},Charts:{esc:String},Store:{},scrollTo(){}};
 let responseDoc=doc;
 const context={window:win,document:{querySelector:()=>null,addEventListener:()=>{}},location:{href:'https://example.com/proppicks/index.html',origin:'https://example.com'},URL,Date:FakeDate,Intl,console,setInterval:()=>0,setTimeout,clearTimeout,AbortController,DOMParser:class{parseFromString(){return responseDoc;}},fetch:async()=>({ok:true,text:async()=>''})};
 vm.runInNewContext(fs.readFileSync('app.js','utf8'),context);

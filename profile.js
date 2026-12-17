@@ -28,7 +28,7 @@
     if (!['','sgo','saved'].includes(result.pf.source)) result.pf.source='';
     if (!['','OVER','UNDER'].includes(result.pf.side)) result.pf.side='';
     if (!Number.isInteger(result.az.win) || result.az.win < 0 || result.az.win > 1000) result.az.win=20;
-    if (typeof p?.tab !== 'string' || !Object.prototype.hasOwnProperty.call(App.views,p.tab)) result.tab='today'; else result.tab=p.tab;
+    if (p?.tab==='trends' && App.views.top5) result.tab='top5'; else if (typeof p?.tab !== 'string' || !Object.prototype.hasOwnProperty.call(App.views,p.tab)) result.tab='today'; else result.tab=p.tab;
     return result;
   }
   function prefs() { return cleanPrefs({ az: S.az, pf: S.pf, pair: S.pair, tab: S.tab === 'profile' ? (profile.preferences.tab || 'today') : S.tab }); }

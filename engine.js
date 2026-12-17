@@ -397,6 +397,23 @@
     });
   }
 
+  // One shared ranking for the browser board and the immutable daily archive.
+  function rankFeatured(items, now = Date.now()) {
+    return items.filter(({A}) => A.ok && !A.isAvoid && A.ctx &&
+      (!Number.isFinite(Date.parse(A.ctx.tip)) || Date.parse(A.ctx.tip) > now) &&
+      Number.isFinite(A.conf))
+      .sort((a,b) => b.A.conf - a.A.conf || b.A.prob - a.A.prob);
+  }
+  function distinctFeatured(ranked, limit = 5) {
+    const seen = new Set();
+    return ranked.filter(({A}) => {
+      const pid = String(A.P.id);
+      if (seen.has(pid)) return false;
+      seen.add(pid);
+      return true;
+    }).slice(0,limit);
+  }
+
   function buildPairs(D, items, o) {
     o = Object.assign({ payout: 3, skipSameGame: true, minLeg: 0.54, maxLegs: 24, top: 12 }, o || {});
     const legs = items.filter((x) => x.A.ok && !x.A.isAvoid && x.A.prob >= o.minLeg).sort((a, b) => b.A.conf - a.A.conf).slice(0, o.maxLegs);
@@ -491,6 +508,7 @@
 
   return {
     STAT_DEFS, STAT_BY_KEY, clamp, mean, sd, normName, ordinal, fmtN, parseStat, loadDataset, slateContext, oppInfo, analyze, distBins,
-    findPlayer, parseLines, scoreProps, buildPairs, trendBoard, matchupBoard, gradeEntry, trackerStats, makeDist, overUnder, normCdf, lgamma,
+    findPlayer, parseLines, scoreProps, rankFeatured, distinctFeatured, buildPairs, trendBoard, matchupBoard, gradeEntry, trackerStats, makeDist, overUnder, normCdf, lgamma,
   };
 });
+

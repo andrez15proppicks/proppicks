@@ -145,12 +145,12 @@
   function render() {
     fresh(); banners(); renderTabs(); App.profile?.updateHeader();
     const root = $('#view'), v = App.views[S.tab] || App.views.today;
-    if (!S.D && !['data', 'tracker', 'profile', 'sportsbook'].includes(S.tab)) return emptyState(root);
+    if (!S.D && !['data', 'tracker', 'profile', 'sportsbook','top5'].includes(S.tab)) return emptyState(root);
     v.render(root);
     App.reference?.ensure(S.D);
     window.scrollTo(0, 0);
   }
-  function go(tab) { if (tab === 'analyzer') tab = 'players'; if (!App.views[tab]) tab = 'today'; S.tab = tab; applyPendingStats(); App.profile?.savePreferences(); if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
+  function go(tab) { if (tab === 'analyzer') tab = 'players'; if (tab === 'trends') tab = 'top5'; if (!App.views[tab]) tab = 'today'; S.tab = tab; applyPendingStats(); App.profile?.savePreferences(); if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
   Object.assign(App, { render, go, banners, fresh });
 
   /* ---------------------------------------------------------------- events */
@@ -160,7 +160,7 @@
     $('#tabs').addEventListener('click', (e) => { const t = e.target.closest('[data-tab]'); if (t) go(t.dataset.tab); });
     $('#fresh').addEventListener('click', () => go('data'));
     $('#profileButton').addEventListener('click', () => go('profile'));
-    window.addEventListener('hashchange', () => { const t = location.hash.slice(1) === 'analyzer' ? 'players' : location.hash.slice(1); if (t && t !== S.tab && App.views[t]) { S.tab = t; applyPendingStats(); App.profile?.savePreferences(); render(); } });
+    window.addEventListener('hashchange', () => { const raw=location.hash.slice(1), t = raw === 'analyzer' ? 'players' : raw === 'trends' ? 'top5' : raw; if (t && t !== S.tab && App.views[t]) { S.tab = t; applyPendingStats(); App.profile?.savePreferences(); render(); } });
   }
   App.acts.go = (t) => go(t.dataset.tab);
   App.acts.open = (t) => { S.az = Object.assign(S.az, { pid: t.dataset.pid, key: t.dataset.key, line: t.dataset.source==='sgo'?'':t.dataset.line }); go('players'); };
@@ -168,6 +168,7 @@
   App.onReferenceChange = () => {
     const root=$('#view'); if(!S.D||!root)return;
     if(S.tab==='today'&&$('#propsLoadedCount')){const y=window.scrollY;App.views.today.render(root);window.scrollTo(0,y);}
+    else if(S.tab==='top5'&&$('#top5Live'))App.views.top5.refreshReferences();
     else if(S.tab==='props'&&$('#rows'))App.views.props.refresh();
     else if(S.tab==='players'&&$('#playerReferences')){ $('#playerReferences').innerHTML=App.reference.playerHtml(S.az.pid); if($('#azOut'))App.views.analyzer.refresh(); }
     else if(S.tab==='pairs')App.views.pairs.refreshReferences?.();
@@ -192,23 +193,30 @@
     return '<span style="display:inline-flex;align-items:center;gap:5px"><img loading="lazy" alt="" width="30" height="30" style="object-fit:contain" src="https://a.espncdn.com/i/teamlogos/nba/500/'+encodeURIComponent(slug)+'.png" onerror="this.hidden=true">'+esc(team)+'</span>';
   };
   const matchupMark = g => '<span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap">'+teamMark(g.away)+' @ '+teamMark(g.home)+'</span>';
-  // Rank the actual loaded lines by the same 1–100 rating used in Props.
-  function rankFeatured(items, now = Date.now()) {
-    return items.filter(({A}) => A.ok && !A.isAvoid && A.ctx &&
-      (!Number.isFinite(Date.parse(A.ctx.tip)) || Date.parse(A.ctx.tip) > now) &&
-      Number.isFinite(A.conf))
-      .sort((a,b) => b.A.conf - a.A.conf || b.A.prob - a.A.prob);
-  }
-  function distinctFeatured(ranked, limit = 5) {
-    const seen = new Set();
-    return ranked.filter(({A}) => {
-      const pid = String(A.P.id);
-      if (seen.has(pid)) return false;
-      seen.add(pid);
-      return true;
-    }).slice(0,limit);
-  }
+  const {rankFeatured, distinctFeatured} = E;
   Object.assign(App, { rankFeatured, distinctFeatured });
+  function featuredHtml(ranked = rankFeatured(scored())) {
+      let h = sec('5 Highest-Rated Props', 'Ranked by the existing AndrezPicks 1–100 rating · one per player');
+      const featured = distinctFeatured(ranked);
+      h += '<div class="grid g2">' + (featured.map((it, i) => {
+        const A = it.A, p = A.P, photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png';
+        const history = p.logs.slice(0,10).reverse();
+        const ceiling = Math.max(1,...history.map(l=>A.S.f(l)));
+        const bars = history.map(l=>'<div class="feature-bar" style="height:'+Math.max(2,100*A.S.f(l)/ceiling)+'%" title="'+esc(l.date+' vs '+l.opp+': '+A.S.f(l)+' '+A.S.label)+'"><span>'+esc(A.S.f(l))+'</span></div>').join('');
+        return `<article class="card feature-card" ${openAttrs(it)} style="cursor:pointer">
+          <div class="feature-head"><img loading="lazy" src="${esc(photo)}" alt=""><div><div class="small muted">#${i+1} · ${esc(A.S.label)}</div><b>${esc(p.name)}</b><div class="small muted">${esc(matchup(A))} · ${esc(whenTxt(A))}</div></div></div>
+          <div class="feature-value num">${A.conf}<span>/100 rating</span></div>
+          ${meter(A.conf)}
+          <div class="feature-reference">${sideChip(A.side)} <b class="num">${f1(A.line)} ${esc(A.S.label)}</b> ${refBadge(it)}${it.prop.src==='sgo'?'':'<small>'+esc(lineSource(it))+'</small>'}</div>
+          <div class="small muted">Last ${history.length} games · ${esc(A.S.label)}</div><div class="feature-chart" role="img" aria-label="Recent game totals">${bars}</div>
+          <div class="feature-metrics"><div><small>Projection</small><b>${f1(A.proj)}</b></div><div><small>Last 10 hit</small><b>${hitTxt(A,10)}</b></div><div><small>Last 5 avg</small><b>${f1(A.l5)}</b></div></div>
+          <div class="small muted">Rating is a statistical ranking, not a probability. ${injChip(A.inj)}</div>
+        </article>`;
+      }).join('') || '<div class="empty">No eligible rated lines yet. Waiting for upcoming-game lines and sufficient player data.</div>') + '</div>';
+      if(featured.length < 5 && featured.length > 0) h += '<p class="small muted">Only '+featured.length+' distinct players have eligible rated lines right now.</p>';
+      return h;
+  }
+  App.featuredHtml = featuredHtml;
   App.views.today = {
     render(root) {
       const D = S.D, items = scored(), ok = items.filter((x) => x.A.ok);
@@ -233,24 +241,7 @@
       h += sec("Tomorrow's games", nextDate + (nextSource?.ok ? ' · ' + next.length + ' games' : ' · schedule unavailable'));
       h += '<div class="grid g3">' + (next.map(g => '<div class="card"><div class="game"><b>'+matchupMark(g)+'</b><span class="tipt">'+esc(tipTime(g.tip_utc,g.status))+'</span></div><div class="small muted">Upcoming matchup · local time</div></div>').join('') || '<div class="empty">'+(nextSource?.ok ? 'No games scheduled.' : 'Next-day schedule has not loaded yet.')+'</div>') + '</div>';
 
-      h += sec('5 Highest-Rated Props', 'Ranked by the existing AndrezPicks 1–100 rating · one per player');
-      const featured = distinctFeatured(ranked);
-      h += '<div class="grid g2">' + (featured.map((it, i) => {
-        const A = it.A, p = A.P, photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png';
-        const history = p.logs.slice(0,10).reverse();
-        const ceiling = Math.max(1,...history.map(l=>A.S.f(l)));
-        const bars = history.map(l=>'<div class="feature-bar" style="height:'+Math.max(2,100*A.S.f(l)/ceiling)+'%" title="'+esc(l.date+' vs '+l.opp+': '+A.S.f(l)+' '+A.S.label)+'"><span>'+esc(A.S.f(l))+'</span></div>').join('');
-        return `<article class="card feature-card" ${openAttrs(it)} style="cursor:pointer">
-          <div class="feature-head"><img loading="lazy" src="${esc(photo)}" alt=""><div><div class="small muted">#${i+1} · ${esc(A.S.label)}</div><b>${esc(p.name)}</b><div class="small muted">${esc(matchup(A))} · ${esc(whenTxt(A))}</div></div></div>
-          <div class="feature-value num">${A.conf}<span>/100 rating</span></div>
-          ${meter(A.conf)}
-          <div class="feature-reference">${sideChip(A.side)} <b class="num">${f1(A.line)} ${esc(A.S.label)}</b> ${refBadge(it)}${it.prop.src==='sgo'?'':'<small>'+esc(lineSource(it))+'</small>'}</div>
-          <div class="small muted">Last ${history.length} games · ${esc(A.S.label)}</div><div class="feature-chart" role="img" aria-label="Recent game totals">${bars}</div>
-          <div class="feature-metrics"><div><small>Projection</small><b>${f1(A.proj)}</b></div><div><small>Last 10 hit</small><b>${hitTxt(A,10)}</b></div><div><small>Last 5 avg</small><b>${f1(A.l5)}</b></div></div>
-          <div class="small muted">Rating is a statistical ranking, not a probability. ${injChip(A.inj)}</div>
-        </article>`;
-      }).join('') || '<div class="empty">No eligible rated lines yet. Waiting for upcoming-game lines and sufficient player data.</div>') + '</div>';
-      if(featured.length < 5 && featured.length > 0) h += '<p class="small muted">Only '+featured.length+' distinct players have eligible rated lines right now.</p>';
+      h += featuredHtml(ranked);
 
       const tb = E.trendBoard(D), mb = E.matchupBoard(D);
       const trow = (r) => miniRow(`data-act="open" data-pid="${esc(r.P.id)}" data-key="${r.key}" data-line="${Math.floor(r.season) + 0.5}" tabindex="0" role="button"`, esc(r.P.name) + ' · ' + esc(r.label), `last 5 avg ${f1(r.l5)} vs season ${f1(r.season)}`, `<b class="${r.z > 0 ? 'pos' : 'neg'}">${r.z > 0 ? '▲ +' : '▼ '}${(r.pct * 100).toFixed(0)}%</b>`);
@@ -387,7 +378,7 @@
         } else App.reference?.ensure(S.pendingStats?.data||S.D);
         S.refreshStatus = { checked: Date.now(), error: '' };
         // Keep active research forms, game selections and drafts intact.
-        if (initial || force || S.tab === 'today' && !$('#view').contains(document.activeElement)) {
+        if (initial || force || ['today','top5'].includes(S.tab) && !$('#view').contains(document.activeElement)) {
           const changed = applyPendingStats();
           if (changed && !initial) {
             const y = window.scrollY;
@@ -411,6 +402,7 @@
   async function boot() {
     bindEvents();
     if (location.hash === '#analyzer') history.replaceState(null, '', '#players');
+    if (location.hash === '#trends') history.replaceState(null, '', '#top5');
     renderTabs();
     await St.init();
     App.profile?.init();
