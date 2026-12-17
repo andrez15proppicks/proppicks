@@ -1,0 +1,30 @@
+'use strict';
+const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict');
+let now=Date.parse('2026-12-17T05:39:00Z');
+class FakeDate extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
+const D={meta:{slate_date:'2026-12-17',generated_at:'2026-12-17T05:38:50Z',sources:{sportsbook_display:{slate_date:'2026-12-17',fetched_at:'2026-12-17T05:38:47Z',ok:true,rows:2}}},players:new Map([['42',{id:'42',team:'ATL'}]]),gameByTeam:new Map([['ATL',{tip:'2026-12-18T00:00:00Z'}]])};
+const mk=(key,tip,line)=>({dataset:{player:'42',stat:key,tip},querySelectorAll:()=>[{querySelector:()=>({getAttribute:()=> 'index.html?player=42#players'})},...['game','Points',line,'—','—','—','2','2026-12-17T05:37:00Z'].map(textContent=>({textContent}))]});
+const doc={querySelector:()=>({dataset:{slate:'2026-12-17',observed:'2026-12-17T05:38:47Z'}}),querySelectorAll:()=>[mk('PTS','2026-12-18T00:00:00Z','19.5'),mk('REB','2026-12-17T05:00:00Z','5.5')]};
+const win={Engine:{fmtN:String,STAT_BY_KEY:{PTS:{label:'Points'},REB:{label:'Rebounds'}}},Charts:{esc:String},Store:{},scrollTo(){}};
+let responseDoc=doc;
+const context={window:win,document:{querySelector:()=>null,addEventListener:()=>{}},location:{href:'https://example.com/proppicks/index.html',origin:'https://example.com'},URL,Date:FakeDate,Intl,console,setInterval:()=>0,setTimeout,clearTimeout,AbortController,DOMParser:class{parseFromString(){return responseDoc;}},fetch:async()=>({ok:true,text:async()=>''})};
+vm.runInNewContext(fs.readFileSync('app.js','utf8'),context);
+vm.runInNewContext(fs.readFileSync('reference.js','utf8'),context);
+(async()=>{
+ const App=win.App; App.S.D=D;
+ await App.reference.ensure(D);
+ assert.equal(App.reference.activeRows().length,1);
+ assert.equal(App.allLines().length,1);
+ assert.equal(App.allLines()[0].line,19.5);
+ assert.equal(App.S.lines.length,0);
+ App.S.lines=[{pid:'42',key:'PTS',line:21.5,src:'manual'}];
+ assert.equal(App.allLines().length,1);
+ assert.equal(App.allLines()[0].line,21.5);
+ const empty={...D,meta:{...D.meta,generated_at:'2026-12-17T05:40:00Z',sources:{sportsbook_display:{...D.meta.sources.sportsbook_display,fetched_at:'2026-12-17T05:40:00Z',empty:true,rows:0}}}};
+ await App.reference.ensure(empty);
+ assert.equal(App.reference.activeRows().length,0);
+ assert.equal(App.allLines().length,1);
+ await App.reference.ensure(D);
+ assert.equal(App.reference.activeRows().length,0);
+ console.log('Reference hydration, tip-off filtering, manual override and empty update passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

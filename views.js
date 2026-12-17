@@ -45,7 +45,10 @@
       const D = S.D, a = S.az, P = D.players.get(String(a.pid));
       if (!P) { out.innerHTML = '<div class="empty mt">Choose a player from the list.</div>'; return; }
       let line = parseFloat(a.line); const auto = isNaN(line);
-      if (auto) line = defaultLine(P, a.key);
+      const reference=App.reference?.find(P.id,a.key), usingRef=auto&&!!reference;
+      const field=$('#azL');
+      if(field)field.placeholder=reference?'Auto: '+f1(reference.line):'Season example';
+      if (auto) line = reference ? reference.line : defaultLine(P, a.key);
       const A = E.analyze(D, P, a.key, line);
       if (!A.ok) { out.innerHTML = `<div class="card mt"><b>${esc(P.name)}</b><p class="muted">${esc(A.err)}.</p></div>`; return; }
       const sx = A.S, win = a.win, rowsAll = P.logs.slice().reverse();
@@ -57,13 +60,13 @@
       const o = A.opp;
       let h = `<div class="card mt"><div class="az-head"><div><h2>${esc(P.name)}</h2><div class="muted small">${esc(App.matchup(A))} · ${esc(App.whenTxt(A))} ${App.injChip(A.inj)}</div>
           ${A.inj ? `<div class="small warnc" style="margin-top:4px">${esc(A.inj.status)}${A.inj.note ? ': ' + esc(A.inj.note) : ''}</div>` : ''}</div>
-        <div class="pickbig">${App.sideChip(A.side)}<div class="big num">${ln(line)} <span style="font-size:15px;font-weight:600">${esc(sx.label)}</span></div>${auto ? '<div class="small muted">Example line from the season average. Enter the real one above.</div>' : ''}</div></div>
+        <div class="pickbig">${App.sideChip(A.side)}<div class="big num">${ln(line)} <span style="font-size:15px;font-weight:600">${esc(sx.label)}</span></div>${usingRef ? '<div class="small muted ap-source-chip">'+esc(App.reference.lineLabel(reference))+'</div>' : auto ? '<div class="small muted">Example line from the season average. Enter your own line above.</div>' : reference ? '<div class="small muted">Your entered line · sportsbook reference '+f1(reference.line)+' · '+esc(App.reference.lineLabel(reference))+'</div>' : ''}</div></div>
         <div class="probbar" role="img" aria-label="Over ${pc(over)}, under ${pc(under)}"><i style="width:${over * 100}%;background:var(--blue)"></i><i style="width:${under * 100}%;background:var(--orange)"></i></div>
         <div class="legend"><span><span class="sw" style="background:var(--blue)"></span>Over ${pc(over, 1)}</span><span><span class="sw" style="background:var(--orange)"></span>Under ${pc(under, 1)}</span>${push > 0.005 ? `<span class="muted">Push ${pc(push, 1)} (counted in the split)</span>` : ''}</div>
         <div class="small muted">Win estimate for the ${A.side.toLowerCase()}: <b class="num" style="color:var(--ink)">${pc(A.prob, 1)}</b>. Blends a ${esc(A.distKind)} model with the real hit rate, then pulls it toward 50% because past games overstate certainty.</div>
         <div style="display:flex;gap:14px;align-items:center;margin-top:10px"><div style="font-size:30px;font-weight:800" class="num">${A.conf}</div><div style="flex:1"><div class="small muted">Rating out of 100 · a ranking score, not a probability</div>${App.meter(A.conf)}</div></div>
         ${A.isAvoid ? `<div class="small mt" style="display:flex;gap:5px;flex-wrap:wrap">${A.avoid.map((x) => `<span class="chip bad">${esc(x)}</span>`).join('')}</div>` : ''}
-        <div class="btns mt"><button class="btn sm" type="button" data-act="track" data-pid="${esc(P.id)}" data-key="${esc(a.key)}" data-line="${line}">Track this pick</button><button class="btn sm" type="button" id="azAdd">Add to my lines</button></div></div>`;
+        ${usingRef?'<p class="small muted mt">Auto-loaded source reference; no changes made to your saved lines or tracker.</p>':`<div class="btns mt"><button class="btn sm" type="button" data-act="track" data-pid="${esc(P.id)}" data-key="${esc(a.key)}" data-line="${line}">Track this pick</button><button class="btn sm" type="button" id="azAdd">Add to my lines</button></div>`}</div>`;
 
       h += sec('Key numbers') + `<div class="kv">
         <div><div class="l">Projection</div><div class="v num">${f1(A.proj)}</div></div><div><div class="l">Season avg</div><div class="v num">${f1(A.season)}</div></div>
@@ -201,11 +204,11 @@
       root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Data</h1><span class="hint">Where every number comes from</span></div>
       <label class="drop" id="drop" for="file" tabindex="0"><b>${D ? 'Replace data file' : 'Upload nba_data.json'}</b><div class="muted small" style="margin-top:4px">Tap to choose the file, or drop it here</div><input type="file" id="file" accept=".json,application/json" hidden></label>
       <div id="upMsg" class="small mt">${D ? `<span class="pos">Loaded ${D.players.size} players, ${D.games.length} games.</span> <span class="muted">${esc(S.dsNote)}</span>` : ''}</div>
-      <div class="card mt"><div class="sec"><h2>Sportsbook reference view</h2><button type="button" class="btn sm" data-act="go" data-tab="sportsbook">Open sportsbook lines</button></div><p class="small muted">SportsGameOdds runs separately from frequent NBA stats builds. Its published snapshot is timestamped, matched to NBA game logs, and displayed in the dashboard rather than distributed as a raw feed.</p></div>
+      <div class="card mt"><div class="sec"><h2>Sportsbook reference view</h2><button type="button" class="btn sm" data-act="go" data-tab="sportsbook">Open sportsbook lines</button></div><p class="small muted">SportsGameOdds checks automatically near NBA tip-off when the free-tier budget permits. Its published snapshot is timestamped and automatically displayed in Props, Today, player research and comparisons. Provider references are kept separate from your saved lines.</p></div>
       <div class="sec"><h2>Data sources</h2><span class="hint">${D ? 'File built ' + esc(clock(D.meta.generated_at)) + ' (' + esc(ago(D.meta.generated_at)) + ')' : 'Nothing loaded yet'}</span></div>
       <div class="card tscroll"><table class="t"><thead><tr><th>Category</th><th>Status</th><th>Last updated</th><th>Detail</th></tr></thead><tbody>${SRC_ORDER.map(rowSrc).join('')}
         <tr><td style="text-align:left"><b>PrizePicks lines</b><div class="small muted">No public feed. Entered by you.</div></td><td><span class="chip ${S.lines.length ? 'good' : ''}">${S.lines.length ? '✓ ' + S.lines.length + ' entered' : 'None yet'}</span></td><td>${S.linesMeta.ts ? esc(clock(new Date(S.linesMeta.ts).toISOString())) + '<div class="small muted">' + esc(ago(new Date(S.linesMeta.ts).toISOString())) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${S.linesMeta.src === 'book' ? 'Sportsbook reference lines, not PrizePicks lines' : 'Typed or pasted by you'}</td></tr></tbody></table></div>
-      <div class="card mt"><div class="sec"><h2>Automatic refresh</h2><button class="btn pri sm" id="refreshNow" type="button">Check for updates</button></div><p class="small muted">New hosted stats are scheduled about every 30 minutes. The open dashboard checks every 2 minutes; active research stays in place until you navigate or apply the update.</p><p class="small" id="refreshStatus" aria-live="polite"></p></div>
+      <div class="card mt"><div class="sec"><h2>Automatic refresh</h2><button class="btn pri sm" id="refreshNow" type="button">Check for updates</button></div><p class="small muted">New hosted stats are scheduled about every 30 minutes. The open dashboard checks every 2 minutes; sportsbook reference values refresh independently on the same slate, without resetting your active research.</p><p class="small" id="refreshStatus" aria-live="polite"></p></div>
       <div class="sec"><h2>Get fresh data</h2></div>
       <div class="card"><ol class="steps"><li>On a computer, install Python, then run <code>pip install nba_api pandas requests</code> once.</li><li>Copy the script below into a file called <code>fetch_nba_data.py</code> and run <code>python fetch_nba_data.py</code>. It takes about a minute and creates <b>nba_data.json</b>.</li><li>Upload that file above. Run it again on game days for current injuries and results.</li></ol>
         <div class="btns mt"><button class="btn pri" type="button" id="cpScript">Copy the script</button></div><div id="cpMsg" class="small mt"></div>
@@ -284,7 +287,7 @@
         const today = D.gameByTeam.get(p.team);
         const next = (D.tomorrowGames || []).find(g => g.home === p.team || g.away === p.team);
         const nextLabel = next ? 'Tomorrow: ' + (next.home === p.team ? 'vs ' + next.away : '@ ' + next.home) : '';
-        profile.innerHTML = '<div class="card feature-head"><img src="'+photo(p)+'" alt=""><div><h2>'+esc(p.name)+'</h2><p class="muted">'+esc(p.team+(today?' · Today: '+(today.home?'vs ':'@ ')+today.opp:''))+'</p><p class="muted">'+esc(nextLabel)+'</p></div></div><div id="embeddedAnalyzer"></div>';
+        profile.innerHTML = '<div class="card feature-head"><img src="'+photo(p)+'" alt=""><div><h2>'+esc(p.name)+'</h2><p class="muted">'+esc(p.team+(today?' · Today: '+(today.home?'vs ':'@ ')+today.opp:''))+'</p><p class="muted">'+esc(nextLabel)+'</p></div></div><div id="playerReferences" class="card mt">'+(App.reference?.playerHtml(p.id)||'')+'</div><div id="embeddedAnalyzer"></div>';
         App.views.analyzer.render(profile.querySelector('#embeddedAnalyzer'));
       };
       const drawList = () => {
@@ -308,15 +311,15 @@
       const get=id=>root.querySelector('#'+id);
       const draw=()=>{
         try{localStorage.setItem('ap-comparison',JSON.stringify(compactComparison));}catch(e){}
-        get('pbTable').innerHTML=compactComparison.length?'<table class="t"><thead><tr><th>Player / stat</th><th>Projection</th><th>Last 5</th><th>Last 10</th><th>Season</th><th></th></tr></thead><tbody>'+compactComparison.map((x,i)=>{
+        get('pbTable').innerHTML=compactComparison.length?'<table class="t"><thead><tr><th>Player / stat</th><th>Sportsbook reference</th><th>Projection</th><th>Last 5</th><th>Last 10</th><th>Season</th><th></th></tr></thead><tbody>'+compactComparison.map((x,i)=>{
           const p=D.players.get(x.id), d=E.STAT_BY_KEY[x.key];if(!p||!d)return '';
-          const v=p.logs.map(d.f), avg=v.length?E.mean(v):0,a=E.analyze(D,p,x.key,avg);
-          return '<tr><td><b>'+esc(p.name)+'</b><br><small class="muted">'+esc(d.label)+'</small></td><td>'+(a.ok?f1(a.proj):'—')+'</td><td>'+(v.length?f1(E.mean(v.slice(0,5))):'—')+'</td><td>'+(v.length?f1(E.mean(v.slice(0,10))):'—')+'</td><td>'+(v.length?f1(avg):'—')+'</td><td><button class="btn sm" data-remove="'+i+'">Remove</button></td></tr>';
+          const v=p.logs.map(d.f), avg=v.length?E.mean(v):0,a=E.analyze(D,p,x.key,avg),ref=App.reference?.find(p.id,x.key);
+          return '<tr><td><b>'+esc(p.name)+'</b><br><small class="muted">'+esc(d.label)+'</small></td><td>'+(ref?'<b title="'+esc(App.reference.lineLabel(ref))+'">'+f1(ref.line)+'</b><small class="muted"> · SGO '+esc(App.clock(new Date(ref.ts).toISOString()))+'</small>':'—')+'</td><td>'+(a.ok?f1(a.proj):'—')+'</td><td>'+(v.length?f1(E.mean(v.slice(0,5))):'—')+'</td><td>'+(v.length?f1(E.mean(v.slice(0,10))):'—')+'</td><td>'+(v.length?f1(avg):'—')+'</td><td><button class="btn sm" data-remove="'+i+'">Remove</button></td></tr>';
         }).join('')+'</tbody></table>':'<div class="empty">Add a player to compare statistics.</div>';
         get('pbTable').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{compactComparison.splice(Number(b.dataset.remove),1);draw();});
       };
       get('pbAdd').onclick=()=>{const p=E.findPlayer(D,get('pbName').value),key=get('pbStat').value;if(!p){get('pbMessage').textContent='Choose a player from the list.';return;}if(!compactComparison.some(x=>x.id===p.id&&x.key===key))compactComparison.push({id:p.id,key});get('pbMessage').textContent='';get('pbName').value='';draw();};
-      get('pbClear').onclick=()=>{compactComparison.length=0;draw();};draw();
+      get('pbClear').onclick=()=>{compactComparison.length=0;draw();};this.refreshReferences=()=>{if(get('pbTable')?.isConnected)draw();};draw();
     }
   };
 
@@ -339,8 +342,10 @@
   App.tabs.splice(App.tabs.length-1,0,['favorites','Favorites'],['accuracy','Accuracy']);
   App.views.games={render(root){
     const D=S.D, games=[...D.games.map(g=>({...g,day:'Today'})),...(D.tomorrowGames||[]).map(g=>({...g,day:'Tomorrow'}))];
-    root.innerHTML='<div class="sec"><h1>Game Center</h1><span class="hint">Today and tomorrow · live ESPN scores</span></div><div class="card ap-live-toolbar"><span id="apLiveStatus" role="status">Connecting to scoreboard…</span><button class="btn" id="apLiveRefresh">Refresh scores</button></div><div class="grid g3">'+games.map((g,i)=>'<button class="card ap-game" data-game="'+i+'"><small>'+g.day+'</small><div class="ap-match">'+teamLogo(g.away)+'<b>'+esc(g.away)+'</b><span>@</span><b>'+esc(g.home)+'</b>'+teamLogo(g.home)+'</div><div class="ap-live-score" data-live-score="'+esc(g.id)+'">—</div><small data-live-clock="'+esc(g.id)+'">'+esc(App.tipTime(g.tip_utc,g.status))+'</small></button>').join('')+'</div><div id="apGameDetail" class="mt"></div>';
+    root.innerHTML='<div class="sec"><h1>Game Center</h1><span class="hint">Today and tomorrow · live ESPN scores</span></div><div class="card ap-live-toolbar"><span id="apLiveStatus" role="status">Connecting to scoreboard…</span><button class="btn" id="apLiveRefresh">Refresh scores</button></div><div class="grid g3">'+games.map((g,i)=>'<button class="card ap-game" data-game="'+i+'"><small>'+g.day+'</small><div class="ap-match">'+teamLogo(g.away)+'<b>'+esc(g.away)+'</b><span>@</span><b>'+esc(g.home)+'</b>'+teamLogo(g.home)+'</div><div class="ap-live-score" data-live-score="'+esc(g.id)+'">—</div><small data-live-clock="'+esc(g.id)+'">'+esc(App.tipTime(g.tip_utc,g.status))+'</small><small class="ap-game-refs muted" data-ref-game="'+esc(g.day==='Today'?g.away+'|'+g.home:'')+'"></small></button>').join('')+'</div><div id="apGameDetail" class="mt"></div>';
     const status=root.querySelector('#apLiveStatus'), refresh=root.querySelector('#apLiveRefresh');
+    this.refreshReferences=()=>{const refs=App.reference?.activeRows()||[];root.querySelectorAll('[data-ref-game]').forEach(el=>{const teams=el.dataset.refGame.split('|');const n=el.dataset.refGame?refs.filter(r=>teams.includes(D.players.get(r.pid)?.team)).length:0;el.textContent=n?n+' sportsbook reference lines':'';});root.querySelectorAll('[data-ref-pid]').forEach(el=>{const r=App.reference?.find(el.dataset.refPid,'PTS');el.textContent=r?' · SGO PTS '+f1(r.line):'';el.title=r?App.reference.lineLabel(r):'';});};
+    this.refreshReferences();
     if(App.liveScoreTimer)clearInterval(App.liveScoreTimer);
     let busy=false;
     const update=async()=>{if(busy||!status.isConnected)return;busy=true;refresh.disabled=true;
@@ -382,7 +387,7 @@
         target.innerHTML=lineupHtml+'<div class="sec"><h2>Player box scores</h2><span class="hint">ESPN · '+esc(new Date().toLocaleTimeString())+'</span></div>'+(html||'<div class="card muted">Box scores are not available yet. Check again after tip-off.</div>');bindPlayers(target);
       }catch(e){if(selected===g&&target.isConnected){const note=target.querySelector('.ap-box-error');if(note)note.textContent='Box score refresh unavailable';else target.insertAdjacentHTML('afterbegin','<p class="ap-box-error muted">Box score refresh unavailable</p>');}}finally{boxBusy=false;if(selected!==g&&detail.isConnected)loadBox();}
     };
-    const show=g=>{selected=g;detail.innerHTML='<div class="sec"><h2>'+esc(g.away+' @ '+g.home)+'</h2><span class="hint">Players in loaded season logs, not confirmed lineups</span></div><div class="grid g2">'+[g.away,g.home].map(t=>'<div class="card"><h2 class="ap-match">'+teamLogo(t)+esc(t)+'</h2>'+[...D.players.values()].filter(p=>p.team===t).sort((a,b)=>b.seasonMin-a.seasonMin).map(p=>'<button class="ap-roster" data-ap-player="'+esc(p.id)+'">'+portrait(p)+'<span><b>'+esc(p.name)+'</b><small>'+esc(D.injByPid.get(p.id)?.status||'')+'</small></span><span>'+f1(E.mean(p.logs.slice(0,10).map(l=>l.PTS)))+' PTS</span></button>').join('')+'</div>').join('')+'</div>';detail.insertAdjacentHTML('afterbegin','<div id="apBox" class="mt"><p class="muted">Loading player box scores…</p></div>');bindPlayers(detail);loadBox();};
+    const show=g=>{selected=g;detail.innerHTML='<div class="sec"><h2>'+esc(g.away+' @ '+g.home)+'</h2><span class="hint">Players in loaded season logs, not confirmed lineups</span></div><div class="grid g2">'+[g.away,g.home].map(t=>'<div class="card"><h2 class="ap-match">'+teamLogo(t)+esc(t)+'</h2>'+[...D.players.values()].filter(p=>p.team===t).sort((a,b)=>b.seasonMin-a.seasonMin).map(p=>'<button class="ap-roster" data-ap-player="'+esc(p.id)+'">'+portrait(p)+'<span><b>'+esc(p.name)+'</b><small>'+esc(D.injByPid.get(p.id)?.status||'')+'</small></span><span>'+f1(E.mean(p.logs.slice(0,10).map(l=>l.PTS)))+' PTS<small data-ref-pid="'+esc(p.id)+'"></small></span></button>').join('')+'</div>').join('')+'</div>';detail.insertAdjacentHTML('afterbegin','<div id="apBox" class="mt"><p class="muted">Loading player box scores…</p></div>');bindPlayers(detail);this.refreshReferences();loadBox();};
     if(App.boxScoreTimer)clearInterval(App.boxScoreTimer);App.boxScoreTimer=setInterval(()=>{if(!detail.isConnected){clearInterval(App.boxScoreTimer);return;}loadBox();},30000);
     root.querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>show(games[Number(b.dataset.game)]));if(games.length)show(games[0]);else detail.textContent='No scheduled games in loaded data.';
   }};
@@ -427,8 +432,9 @@
   App.views.sportsbook={render(root){
     const meta=(S.D?.meta.sources || {}).sportsbook_display;
     const status=meta?.ok ? (meta.empty?'No matched lines':meta.cached?'Saved snapshot':'Snapshot loaded') : 'Source unavailable';
-    root.innerHTML='<div class="sec"><h1>Sportsbook Reference</h1><span class="chip '+(meta?.ok&&!meta?.empty?'good':'warn')+'">'+esc(status)+'</span></div><div class="small muted">NBA full-game pregame reference lines and historical statistics, based on the last published observation. The sportsbook source updates separately from NBA game statistics.</div><div class="card mt sportsbook-frame-shell"><iframe class="sportsbook-frame" title="SportsGameOdds NBA reference table" src="sportsbook.html?v='+encodeURIComponent(S.D?.meta.generated_at||Date.now())+'"></iframe><p class="small muted"><a href="sportsbook.html" target="_blank" rel="noopener">Open the reference view in its own tab</a></p></div>';
+    root.innerHTML='<div class="sec"><h1>Sportsbook Reference</h1><span class="chip '+(meta?.ok&&!meta?.empty?'good':'warn')+'">'+esc(status)+'</span></div><div class="small muted">NBA full-game pregame reference lines and historical statistics, based on the last published observation. Current-slate references also load automatically into the rest of the dashboard. The sportsbook source updates separately within the free-tier budget.</div><div class="card mt sportsbook-frame-shell"><iframe class="sportsbook-frame" title="SportsGameOdds NBA reference table" src="sportsbook.html?v='+encodeURIComponent(S.D?.meta.generated_at||Date.now())+'"></iframe><p class="small muted"><a href="sportsbook.html" target="_blank" rel="noopener">Open the reference view in its own tab</a></p></div>';
   }};
   App.tabs.push(['profile', 'Profile']);
   App.boot();
 })();
+

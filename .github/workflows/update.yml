@@ -6,7 +6,7 @@ on:
     - cron: "30 11 * * *"   # 6:30 AM Central: yesterday's finished games
     - cron: "0 18 * * *"    # 12:00 PM Central: morning injury news
     - cron: "30 21 * * *"   # 3:30 PM Central: before tip-off
-    - cron: "17,47 * * * *" # stats-only refresh, twice per hour (UTC)
+    - cron: "17,47 * * * *" # NBA stats and opportunistic sportsbook refresh (UTC)
     - cron: "13 1,23 * * *" # additional pregame sportsbook snapshots (UTC)
   workflow_dispatch:
   push:
@@ -35,9 +35,10 @@ jobs:
           restore-keys: nba-boxes-v1-
       - name: Check JavaScript and Python syntax
         run: |
-          for file in app.js views.js engine.js charts.js store.js profile.js; do node --check "$file"; done
+          for file in app.js views.js engine.js charts.js store.js profile.js reference.js; do node --check "$file"; done
           python -m py_compile fetch_nba_data.py sportsgameodds.py
           python -m unittest discover -s tests -p 'test_sportsgameodds.py'
+          node tests/test_reference.js
       - name: Build nba_data.json
         env:
           ODDS_API_KEY: ${{ github.event.schedule != '17,47 * * * *' && github.event.schedule != '13 1,23 * * *' && secrets.ODDS_API_KEY || '' }}
@@ -50,18 +51,18 @@ jobs:
           fi
       - name: Build SportsGameOdds reference view
         env:
-          SPORTSGAMEODDS_API_KEY: ${{ (github.event_name != 'schedule' || github.event.schedule == '0 18 * * *' || github.event.schedule == '30 21 * * *' || github.event.schedule == '13 1,23 * * *') && secrets.SPORTSGAMEODDS_API_KEY || '' }}
+          SPORTSGAMEODDS_API_KEY: ${{ secrets.SPORTSGAMEODDS_API_KEY }}
           SGO_REFRESH: ${{ github.event_name != 'schedule' || github.event.schedule == '0 18 * * *' || github.event.schedule == '30 21 * * *' || github.event.schedule == '13 1,23 * * *' }}
         run: |
           if [ "$SGO_REFRESH" = "true" ]; then
             python sportsgameodds.py --dataset site_out_nba_data.json --page sportsbook.html --refresh
           else
-            python sportsgameodds.py --dataset site_out_nba_data.json --page sportsbook.html
+            python sportsgameodds.py --dataset site_out_nba_data.json --page sportsbook.html --auto
           fi
       - name: Assemble site
         run: |
           mkdir _site
-          cp index.html app.css engine.js charts.js store.js app.js profile.js views.js fetch_nba_data.txt sportsbook.html _site/
+          cp index.html app.css engine.js charts.js store.js app.js profile.js reference.js views.js fetch_nba_data.txt sportsbook.html _site/
           cp site_out_nba_data.json _site/nba_data.json
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -71,3 +72,4 @@ jobs:
       - uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+

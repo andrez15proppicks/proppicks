@@ -60,6 +60,18 @@ class TestFeed(unittest.TestCase):
         self.assertEqual(sgo.available_budget(usage(2499,"unlimited")),0)
         with self.assertRaises(sgo.FeedError):sgo.available_budget({"data":{}})
 
+    def test_daily_budget_and_opportunistic_schedule(self):
+        response={"data":{"isActive":True,"rateLimits":{"per-month":{"current-entities":100,"max-entities":2500},"per-day":{"current-entities":75}}}}
+        self.assertEqual(sgo.available_budget(response),5)
+        self.assertEqual(sgo.available_budget(response,79),1)
+        self.assertEqual(sgo.available_budget(response,80),0)
+        dataset={"meta":{"slate_date":str(DAY)},"games":[{"tip_utc":"2026-12-17T00:00:00Z"}]}
+        near=dt.datetime.fromisoformat("2026-12-16T22:00:00+00:00")
+        self.assertTrue(sgo.auto_due(dataset,{},{"objects":0},near))
+        self.assertFalse(sgo.auto_due(dataset,{},{"objects":80},near))
+        self.assertFalse(sgo.auto_due(dataset,{},{"objects":0,"last_attempt":"2026-12-16T21:50:00Z"},near))
+        self.assertFalse(sgo.auto_due(dataset,{},{"objects":0},near-dt.timedelta(hours=10)))
+
     def test_display_html_escapes_provider_values(self):
         rows,_=sgo.extract([event()],DATA,DAY)
         rows[0]["name"]="<script>evil()</script>"
@@ -71,4 +83,7 @@ class TestFeed(unittest.TestCase):
             p=Path(tmp)/"sportsbook.html"
             sgo.write_page(p,html,{"detail":"No raw feed","fetched_at":"2026-12-16T21:00:00Z"})
             self.assertIn("Observed at:",p.read_text())
+            self.assertIn("data-stat",html)
+            self.assertIn("data-tip",html)
             self.assertIn("No raw feed",p.read_text())
+

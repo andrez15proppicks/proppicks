@@ -25,6 +25,7 @@
     if (result.pf.stat && !stat(result.pf.stat)) result.pf.stat = '';
     if (![5,10,15,20].includes(result.pf.hitWin)) result.pf.hitWin = 10;
     if (!['conf','prob','hit','gap','name'].includes(result.pf.sort)) result.pf.sort='conf';
+    if (!['','sgo','saved'].includes(result.pf.source)) result.pf.source='';
     if (!['','OVER','UNDER'].includes(result.pf.side)) result.pf.side='';
     if (!Number.isInteger(result.az.win) || result.az.win < 0 || result.az.win > 1000) result.az.win=20;
     if (typeof p?.tab !== 'string' || !Object.prototype.hasOwnProperty.call(App.views,p.tab)) result.tab='today'; else result.tab=p.tab;
@@ -121,3 +122,4 @@
     get('backupFile').onchange=async()=>{const file=get('backupFile').files[0];if(!file)return;if(file.size>15e6){get('backupMsg').textContent='Backup is too large.';return;}try{const raw=JSON.parse(await file.text());await restore(raw);App.views.profile.render(root);root.querySelector('#backupMsg').textContent='Backup restored and merged.';}catch(e){get('backupMsg').textContent='Could not restore: '+e.message;}finally{if(get('backupFile'))get('backupFile').value='';}};
   }};
 })();
+

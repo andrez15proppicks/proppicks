@@ -7,7 +7,7 @@
   const S = {
     D: null, lines: [], linesMeta: { ts: null, src: '' }, track: [], tab: 'today', dsNote: '',
     az: { pid: '', key: 'PTS', line: '', win: 20 },
-    pf: { stat: '', game: '', team: '', q: '', side: '', hitWin: 10, minHit: 0, minConf: 0, hideAvoid: true, sort: 'conf' },
+    pf: { stat: '', game: '', team: '', q: '', side: '', hitWin: 10, minHit: 0, minConf: 0, hideAvoid: true, sort: 'conf', source: '' },
     pair: { payout: 3, skipSame: true, minLeg: 0.54 },
   };
   const App = { S, E, Ch, St, $, esc, f1, pc, views: {}, acts: {}, tabs: [['today', 'Today'], ['props', 'Props'], ['analyzer', 'Analyzer'], ['pairs', '2-Pick'], ['tracker', 'Tracker'], ['data', 'Data']] };
@@ -23,12 +23,21 @@
   /* ---------------------------------------------------------------- shared pieces */
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   App.cap = cap;
-  const scored = () => E.scoreProps(S.D, S.lines);
+  function allLines() {
+    const combined=new Map((App.reference?.activeRows()||[]).map(r=>[r.pid+'|'+r.key,r]));
+    for(const line of S.lines)combined.set(String(line.pid)+'|'+line.key,line);
+    return [...combined.values()];
+  }
+  const scored = () => E.scoreProps(S.D, allLines());
+  function refSummary(){return (App.reference?.activeRows().length||0)+' auto · '+S.lines.length+' saved';}
+  Object.assign(App,{allLines,refSummary});
+  const lineSource=it=>it.prop.src==='sgo'?'SportsGameOdds reference':it.prop.src==='book'?'Other sportsbook reference':'Your line';
+  const refBadge=it=>it.prop.src==='sgo'?'<span class="chip ap-source-chip" title="'+esc(App.reference?.lineLabel(it.prop)||'')+'">SGO · '+esc(clock(new Date(it.prop.ts).toISOString()))+'</span>':it.prop.src==='book'?'<span class="chip">Book reference</span>':'';
   const matchup = (A) => (A.ctx ? `${A.P.team} ${A.ctx.home ? 'vs' : '@'} ${A.ctx.opp}` : A.P.team);
   const whenTxt = (A) => (A.ctx ? tipTime(A.ctx.tip, A.ctx.status) : 'no game on slate');
   const sideChip = (side) => `<span class="side"><span class="dot ${side === 'OVER' ? 'over' : 'under'}"></span>${side === 'OVER' ? '▲' : '▼'} ${side}</span>`;
   const meter = (n) => `<div class="meter" role="img" aria-label="Rating ${n} of 100"><i style="width:${n}%"></i></div>`;
-  const openAttrs = (it) => `data-act="open" data-pid="${esc(it.A.P.id)}" data-key="${esc(it.prop.key)}" data-line="${it.prop.line}" tabindex="0" role="button"`;
+  const openAttrs = (it) => `data-act="open" data-pid="${esc(it.A.P.id)}" data-key="${esc(it.prop.key)}" data-line="${it.prop.line}" data-source="${esc(it.prop.src||'manual')}" tabindex="0" role="button"`;
   const injChip = (inj) => (inj ? `<span class="chip ${inj.status === 'OUT' || inj.status === 'DOUBTFUL' ? 'bad' : 'warn'}" title="${esc(inj.note || '')}">${esc(inj.status === 'DAY-TO-DAY' ? 'Day-to-day' : inj.status[0] + inj.status.slice(1).toLowerCase())}</span>` : '');
   const hitTxt = (A, w) => { const h = A.hit['l' + w]; return `${h.pick}/${h.n}`; };
 
@@ -36,12 +45,12 @@
     const A = it.A;
     return `<article class="pcard" ${openAttrs(it)}>
       <div class="pc-top"><div class="pc-rank">${rank}</div>
-        <div class="pc-who"><b>${esc(A.P.name)}</b><span>${esc(matchup(A))} · ${esc(whenTxt(A))} ${injChip(A.inj)}</span></div>
+        <div class="pc-who"><b>${esc(A.P.name)}</b><span>${esc(matchup(A))} · ${esc(whenTxt(A))} ${injChip(A.inj)} ${refBadge(it)}</span></div>
         <div class="pc-pick">${sideChip(A.side)}<div class="big num">${f1(A.line)}</div><div class="small muted">${esc(A.S.label)}</div></div></div>
       <div class="pc-stats"><span>Win est. <b class="num">${pc(A.prob)}</b></span><span>Projection <b class="num">${f1(A.proj)}</b></span><span>Hit last 10 <b class="num">${hitTxt(A, 10)}</b></span><span>Last 5 avg <b class="num">${f1(A.l5)}</b></span></div>
       <div class="pc-viz">${Ch.spark(A.vals.slice(0, 10).reverse(), A.line, A.side, 96, 26)}<div style="flex:1"><div class="small muted" style="display:flex;justify-content:space-between"><span>Rating</span><b class="num" style="color:var(--ink)">${A.conf}</b></div>${meter(A.conf)}</div></div>
       <ul class="why">${A.reasons.slice(0, 3).map((r) => `<li class="${r.tone}">${esc(cap(r.text))}</li>`).join('')}</ul>
-      <div class="btns"><button class="btn sm" type="button" data-act="track" data-pid="${esc(A.P.id)}" data-key="${esc(it.prop.key)}" data-line="${it.prop.line}">Track this pick</button></div>
+      <div class="btns">${it.prop.src==='sgo'?'<span class="small muted">Reference snapshot · not saved</span>':`<button class="btn sm" type="button" data-act="track" data-pid="${esc(A.P.id)}" data-key="${esc(it.prop.key)}" data-line="${it.prop.line}">Track this pick</button>`}</div>
     </article>`;
   }
   function propRow(it, rank) {
@@ -49,11 +58,11 @@
     return `<div class="row prop ${A.isAvoid ? 'avoid' : ''}" ${openAttrs(it)}>
       <div class="rk muted num">${rank}</div>
       <div class="nm"><b>${esc(A.P.name)}</b><small>${esc(matchup(A))} · ${esc(whenTxt(A))}</small></div>
-      <div class="mob"><div class="stat">${esc(A.S.label)}${it.prop.src === 'book' ? ' <span class="chip">book line</span>' : ''}${A.isAvoid ? ' <span class="chip bad" title="' + esc(A.avoid.join('; ')) + '">avoid</span>' : ''}${injChip(A.inj)}</div>
+      <div class="mob"><div class="stat">${esc(A.S.label)}${refBadge(it)}${A.isAvoid ? ' <span class="chip bad" title="' + esc(A.avoid.join('; ')) + '">avoid</span>' : ''}${injChip(A.inj)}</div>
         <div class="prob num"><b>${pc(A.prob)}</b><small>win est.</small></div><div class="proj num">${f1(A.proj)}<small>proj</small></div><div class="hit num">${hitTxt(A, S.pf.hitWin)}<small>L${S.pf.hitWin}</small></div></div>
       <div class="pk">${sideChip(A.side)} <b class="num">${f1(A.line)}</b></div>
       <div class="vz"><div class="spk">${Ch.spark(A.vals.slice(0, 10).reverse(), A.line, A.side, 92, 24)}</div><div class="cf"><div class="small muted num">${A.conf}</div>${meter(A.conf)}</div></div>
-      <button class="x" type="button" data-act="rmline" data-id="${esc(it.prop.id)}" aria-label="Remove this line">✕</button></div>`;
+      ${it.prop.src==='sgo'?'<span class="small muted" title="Auto-loaded reference; not stored in your saved lines">↻</span>':`<button class="x" type="button" data-act="rmline" data-id="${esc(it.prop.id)}" aria-label="Remove this line">✕</button>`}</div>`;
   }
   function miniRow(attrs, left, sub, right) { return `<div class="row-mini" ${attrs}><div style="min-width:0"><b>${left}</b><div class="small muted">${sub}</div></div><div class="right num">${right}</div></div>`; }
   const sec = (title, hint, extra) => `<div class="sec"><h2>${esc(title)}</h2>${hint ? `<span class="hint">${hint}</span>` : ''}${extra || ''}</div>`;
@@ -80,7 +89,7 @@
   async function trackItems(items) {
     let added = 0;
     for (const it of items) {
-      if (!it.A || !it.A.ok) continue;
+      if (it.prop?.src==='sgo' || !it.A || !it.A.ok) continue;
       const e = entryFor(it);
       if (S.track.some((x) => x.id === e.id)) continue;
       await St.putEntry(e); added++;
@@ -138,6 +147,7 @@
     const root = $('#view'), v = App.views[S.tab] || App.views.today;
     if (!S.D && !['data', 'tracker', 'profile', 'sportsbook'].includes(S.tab)) return emptyState(root);
     v.render(root);
+    App.reference?.ensure(S.D);
     window.scrollTo(0, 0);
   }
   function go(tab) { if (tab === 'analyzer') tab = 'players'; if (!App.views[tab]) tab = 'today'; S.tab = tab; applyPendingStats(); App.profile?.savePreferences(); if (location.hash !== '#' + tab) { try { history.replaceState(null, '', '#' + tab); } catch (e) { location.hash = tab; } } render(); }
@@ -153,7 +163,16 @@
     window.addEventListener('hashchange', () => { const t = location.hash.slice(1) === 'analyzer' ? 'players' : location.hash.slice(1); if (t && t !== S.tab && App.views[t]) { S.tab = t; applyPendingStats(); App.profile?.savePreferences(); render(); } });
   }
   App.acts.go = (t) => go(t.dataset.tab);
-  App.acts.open = (t) => { S.az = Object.assign(S.az, { pid: t.dataset.pid, key: t.dataset.key, line: t.dataset.line }); go('players'); };
+  App.acts.open = (t) => { S.az = Object.assign(S.az, { pid: t.dataset.pid, key: t.dataset.key, line: t.dataset.source==='sgo'?'':t.dataset.line }); go('players'); };
+  App.acts.referencePlayer = (t) => { S.az.pid=t.dataset.pid; S.az.key=t.dataset.key; S.az.line=''; if(S.tab==='players'&&$('#embeddedAnalyzer')){App.views.analyzer.render($('#embeddedAnalyzer'));$('#embeddedAnalyzer').scrollIntoView({behavior:'smooth',block:'start'});}else go('players'); };
+  App.onReferenceChange = () => {
+    const root=$('#view'); if(!S.D||!root)return;
+    if(S.tab==='today'&&$('#propsLoadedCount')){const y=window.scrollY;App.views.today.render(root);window.scrollTo(0,y);}
+    else if(S.tab==='props'&&$('#rows'))App.views.props.refresh();
+    else if(S.tab==='players'&&$('#playerReferences')){ $('#playerReferences').innerHTML=App.reference.playerHtml(S.az.pid); if($('#azOut'))App.views.analyzer.refresh(); }
+    else if(S.tab==='pairs')App.views.pairs.refreshReferences?.();
+    else if(S.tab==='games')App.views.games.refreshReferences?.();
+  };
   App.acts.track = async (t, e) => {
     e.stopPropagation();
     const P = S.D.players.get(t.dataset.pid), A = E.analyze(S.D, P, t.dataset.key, parseFloat(t.dataset.line));
@@ -180,8 +199,8 @@
       const top = ranked[0], dt = new Date(D.meta.slate_date + 'T12:00:00');
       let h = `<section class="ap-hero"><div class="ap-orbit" aria-hidden="true"></div><div class="ap-hero-copy"><span class="ap-eyebrow">NBA / DATA CENTER</span><h1>Beyond the box score.</h1><p>Explore player performance, game schedules and historical statistics.</p><div class="ap-hero-meta"><span>${D.players.size} players</span><span>${D.games.length} games on slate</span></div></div><svg class="ap-hero-art" aria-hidden="true" viewBox="0 0 320 160"><g fill="none" stroke="currentColor" opacity=".45"><rect x="8" y="8" width="304" height="144" rx="12"/><path d="M160 8V152 M8 48H70V112H8 M312 48H250V112H312"/><circle cx="160" cy="80" r="25"/><path d="M8 24Q150 80 8 136 M312 24Q170 80 312 136"/></g><path class="ap-wave" d="M12 120L48 90L85 108L122 55L160 82L198 38L236 64L272 24L308 42" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg></section><div class="sec" style="margin-top:6px"><div><h1 style="font-size:22px">Today's board</h1><div class="muted small">${dt.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} · ${esc(D.meta.season)} season · game logs through ${esc(D.lastDate)}</div></div></div>`;
       h += `<div class="tiles" style="margin-top:6px"><div class="tile"><div class="l">Games</div><div class="v num">${D.games.length}</div><div class="s">${D.slate.length} players on the slate</div></div>
-        <div class="tile"><div class="l">Props loaded</div><div class="v num">${S.lines.length}</div><div class="s">${S.lines.length ? esc(S.linesMeta.src === 'book' ? 'sportsbook reference' : 'entered by you') + ' · ' + ago(new Date(S.linesMeta.ts).toISOString()) : 'add lines on the Props tab'}</div></div>
-        <div class="tile"><div class="l">Top rating</div><div class="v num">${top ? top.A.conf : '-'}</div><div class="s">${top ? esc(top.A.P.name) + ' ' + top.A.side.toLowerCase() + ' ' + f1(top.A.line) : 'needs lines'}</div></div>
+        <div class="tile"><div class="l">Props loaded</div><div class="v num" id="propsLoadedCount">${allLines().length}</div><div class="s">${esc(refSummary())} · unique lines</div><div class="s" title="${esc(App.reference?.summary()||'')}">${esc(App.reference?.summary()||'Waiting for sportsbook')}</div></div>
+        <div class="tile"><div class="l">Top rating</div><div class="v num">${top ? top.A.conf : '-'}</div><div class="s">${top ? esc(top.A.P.name) + ' ' + top.A.side.toLowerCase() + ' ' + f1(top.A.line) + ' · ' + esc(lineSource(top)) : 'needs lines'}</div></div>
         <div class="tile"><div class="l">Flagged to avoid</div><div class="v num">${avoid.length}</div><div class="s">${ok.length ? 'of ' + ok.length + ' props' : 'needs lines'}</div></div></div>`;
 
       h += sec("Tonight's slate", D.games.length ? '' : 'no games loaded');
@@ -211,10 +230,11 @@
       h += '<div class="grid g2">' + (featured.map(x => {
         const inj = D.injByPid.get(x.p.id);
         const photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(x.p.id)+'.png';
+        const ref=App.reference?.find(x.p.id,x.key);
         const history = x.p.logs.slice(0,10).reverse();
         const ceiling = Math.max(1,...history.map(l=>x.stat.f(l)));
         const bars = history.map(l=>'<div class="feature-bar" style="height:'+Math.max(2,100*x.stat.f(l)/ceiling)+'%" title="'+esc(l.date+' vs '+l.opp+': '+x.stat.f(l)+' '+x.stat.label)+'"><span>'+esc(x.stat.f(l))+'</span></div>').join('');
-        return '<div class="card feature-card"><div class="feature-head"><img src="'+esc(photo)+'" alt=""><div><b>'+esc(x.p.name)+'</b><div class="small muted">'+esc(x.p.team+' '+(x.ctx.home?'vs ':'@ ')+x.ctx.opp)+'</div><div class="small muted">'+esc(tipTime(x.ctx.tip,x.ctx.status))+'</div></div></div><div class="feature-value">'+f1(x.a.proj)+' <span>projected '+esc(x.stat.label)+'</span></div><div class="small muted">Last 10 games · '+esc(x.stat.label)+'</div><div class="feature-chart" role="img" aria-label="Last ten game statistical totals">'+bars+'</div><div class="feature-metrics"><div><small>Last 5 avg</small><b>'+f1(x.l5)+'</b></div><div><small>Last 10 avg</small><b>'+f1(x.l10)+'</b></div><div><small>Season avg</small><b>'+f1(x.avg)+'</b></div></div><div class="small muted">Last 10 standard deviation: '+f1(x.spread)+' · '+x.p.logs.length+' games</div><div class="small muted">'+esc(inj?inj.status:((D.meta.sources||{}).injuries?.ok?'No listed injury':'Injury report unavailable'))+'</div></div>';
+        return '<div class="card feature-card"><div class="feature-head"><img src="'+esc(photo)+'" alt=""><div><b>'+esc(x.p.name)+'</b><div class="small muted">'+esc(x.p.team+' '+(x.ctx.home?'vs ':'@ ')+x.ctx.opp)+'</div><div class="small muted">'+esc(tipTime(x.ctx.tip,x.ctx.status))+'</div></div></div><div class="feature-value">'+f1(x.a.proj)+' <span>projected '+esc(x.stat.label)+'</span></div>'+(ref?'<div class="feature-reference" title="'+esc(App.reference.lineLabel(ref))+'">Sportsbook reference <b>'+f1(ref.line)+'</b><small>'+esc(App.clock(new Date(ref.ts).toISOString()))+'</small></div>':'')+'<div class="small muted">Last 10 games · '+esc(x.stat.label)+'</div><div class="feature-chart" role="img" aria-label="Last ten game statistical totals">'+bars+'</div><div class="feature-metrics"><div><small>Last 5 avg</small><b>'+f1(x.l5)+'</b></div><div><small>Last 10 avg</small><b>'+f1(x.l10)+'</b></div><div><small>Season avg</small><b>'+f1(x.avg)+'</b></div></div><div class="small muted">Last 10 standard deviation: '+f1(x.spread)+' · '+x.p.logs.length+' games</div><div class="small muted">'+esc(inj?inj.status:((D.meta.sources||{}).injuries?.ok?'No listed injury':'Injury report unavailable'))+'</div></div>';
       }).join('') || '<div class="empty">Not enough player history on the loaded slate.</div>') + '</div>';
       h += '<p class="small muted">Five distinct players selected by available game history, then player name. Projections are estimates, not guarantees.</p>';
 
@@ -224,12 +244,12 @@
       const mrow = (r) => miniRow(`data-act="open" data-pid="${esc(r.P.id)}" data-key="${r.key}" data-line="${Math.floor(r.season) + 0.5}" tabindex="0" role="button"`, esc(r.P.name) + ' · ' + esc(r.label), `vs ${esc(r.opp)}, allows ${f1(r.o.allowed)} per game (${E.ordinal(r.o.rank)} fewest of ${r.o.of})`, `<b class="${r.o.rel > 0 ? 'pos' : 'neg'}">${r.o.rel > 0 ? '+' : ''}${(r.o.rel * 100).toFixed(1)}%</b>`);
       h += sec('Matchup spots', 'How tonight\'s opponent defends each stat, team level') + `<div class="grid g2"><div class="card"><div class="lbl" style="margin-bottom:6px">Soft matchups</div>${mb.soft.map(mrow).join('') || '<div class="small muted">None</div>'}</div><div class="card"><div class="lbl" style="margin-bottom:6px">Tough matchups</div>${mb.tough.map(mrow).join('') || '<div class="small muted">None</div>'}</div></div>`;
 
-      if (avoid.length) h += sec('Props to avoid', 'Inconsistent, thin sample, injury or minutes concerns') + `<div class="grid g2">${avoid.slice(0, 12).map((x) => `<div class="card flat" ${openAttrs(x)} style="cursor:pointer"><b>${esc(x.A.P.name)}</b> <span class="muted">${esc(x.A.S.label)} ${f1(x.A.line)}</span><div class="small" style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${x.A.avoid.map((a) => `<span class="chip bad">${esc(a)}</span>`).join('')}</div></div>`).join('')}</div>`;
+      if (avoid.length) h += sec('Props to avoid', 'Inconsistent, thin sample, injury or minutes concerns') + `<div class="grid g2">${avoid.slice(0, 12).map((x) => `<div class="card flat" ${openAttrs(x)} style="cursor:pointer"><b>${esc(x.A.P.name)}</b> <span class="muted">${esc(x.A.S.label)} ${f1(x.A.line)} ${refBadge(x)}</span><div class="small" style="margin-top:6px;display:flex;gap:5px;flex-wrap:wrap">${x.A.avoid.map((a) => `<span class="chip bad">${esc(a)}</span>`).join('')}</div></div>`).join('')}</div>`;
       root.innerHTML = h;
     },
   };
   App.acts.saveTop = async (t) => {
-    const ranked = scored().filter((x) => x.A.ok && !x.A.isAvoid).sort((a, b) => b.A.conf - a.A.conf).slice(0, 10);
+    const ranked = scored().filter((x) => x.prop.src!=='sgo' && x.A.ok && !x.A.isAvoid).sort((a, b) => b.A.conf - a.A.conf).slice(0, 10);
     const n = await trackItems(ranked); t.textContent = n ? `Saved ${n} to tracker ✓` : 'Already in tracker'; t.disabled = true;
   };
   App.acts.useBook = async () => { await addLines(bookItems(), 'book'); render(); };
@@ -239,6 +259,8 @@
     gap: ['Projection vs line', (a, b) => Math.abs(b.A.proj - b.A.line) / b.A.sd - Math.abs(a.A.proj - a.A.line) / a.A.sd], name: ['Player A-Z', (a, b) => a.A.P.name.localeCompare(b.A.P.name)] };
   function filtered(items) {
     const f = S.pf; let r = items.filter((x) => x.A.ok);
+    if(f.source==='sgo')r=r.filter(x=>x.prop.src==='sgo');
+    else if(f.source==='saved')r=r.filter(x=>x.prop.src!=='sgo');
     if (f.stat) r = r.filter((x) => x.prop.key === f.stat);
     if (f.game) r = r.filter((x) => x.A.ctx && x.A.ctx.gid === f.game);
     if (f.team) r = r.filter((x) => x.A.P.team === f.team);
@@ -256,8 +278,9 @@
   App.views.props = {
     render(root) {
       const D = S.D, f = S.pf, teams = [...new Set(D.slate.map((p) => p.team))].sort();
-      root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Props</h1><span class="hint">${S.lines.length} lines loaded${S.lines.length ? ' · ' + esc(S.linesMeta.src === 'book' ? 'sportsbook reference lines' : 'entered by you') + ' · ' + ago(new Date(S.linesMeta.ts).toISOString()) : ''}</span></div>
-      <details class="card" ${S.lines.length ? '' : 'open'}><summary>Add PrizePicks lines</summary>
+      root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Props</h1><span class="hint" id="propTotal">${allLines().length} unique lines · ${esc(refSummary())}</span></div>
+      <div class="reference-banner card"><div><b>Automatic sportsbook references</b><p class="small muted" id="propSourceStatus">${esc(App.reference?.summary()||'Waiting for sportsbook')}</p><p class="small muted">Reference values are pregame snapshots, not PrizePicks lines or live prices. Your entered line takes priority if both sources cover the same player and stat.</p></div><button class="btn sm" data-act="go" data-tab="sportsbook">Source view</button></div>
+      <details class="card"><summary>Add your own lines</summary>
         <p class="muted small" style="margin:8px 0">PrizePicks has no public data feed, so lines are entered by you. Paste straight from the app or type one per line, like <code>Player Name, Points, 24.5</code> or <code>Player Name 7.5 Rebounds</code>. Combo props such as <code>Pts+Rebs+Asts</code> and <code>3-PT Made</code> work too.</p>
         <textarea id="linesIn" placeholder="Anthony Edwards, Points, 28.5&#10;Nikola Jokic 12.5 Rebounds&#10;Jalen Brunson Pts+Asts 36.5" spellcheck="false"></textarea>
         <div class="btns" style="margin-top:8px"><button class="btn pri" type="button" id="addLines">Add lines</button>${D.odds.length ? `<button class="btn" type="button" data-act="useBook">Use ${D.odds.length} sportsbook reference lines</button>` : ''}${S.lines.length ? '<button class="btn ghost" type="button" id="clearLines">Clear all lines</button>' : ''}</div>
@@ -270,6 +293,7 @@
         <datalist id="plist">${playerList().map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist></details>
       <div class="sec"><h2>Rankings</h2><span class="hint" id="resCount"></span></div>
       <div class="filters">
+        <div class="fld"><label for="fSource">Source</label><select id="fSource">${opt('', 'All sources', f.source)}${opt('sgo','SportsGameOdds',f.source)}${opt('saved','My saved lines',f.source)}</select></div>
         <div class="fld"><label for="fStat">Stat</label><select id="fStat">${opt('', 'All stats', f.stat)}${E.STAT_DEFS.map((d) => opt(d.k, d.label, f.stat)).join('')}</select></div>
         <div class="fld"><label for="fGame">Game</label><select id="fGame">${opt('', 'All games', f.game)}${D.games.map((g) => opt(g.id, g.away + ' @ ' + g.home, f.game)).join('')}</select></div>
         <div class="fld"><label for="fTeam">Team</label><select id="fTeam">${opt('', 'All teams', f.team)}${teams.map((t) => opt(t, t, f.team)).join('')}</select></div>
@@ -284,7 +308,7 @@
       <div id="rows"></div>`;
       const q = (id) => $('#' + id, root);
       const bindSel = (id, key, num) => q(id).addEventListener('input', (e) => { S.pf[key] = num ? parseFloat(e.target.value) : e.target.value; this.refresh(); });
-      bindSel('fStat', 'stat'); bindSel('fGame', 'game'); bindSel('fTeam', 'team'); bindSel('fQ', 'q'); bindSel('fSide', 'side'); bindSel('fHw', 'hitWin', true); bindSel('fHit', 'minHit', true); bindSel('fConf', 'minConf', true); bindSel('fSort', 'sort');
+      bindSel('fSource','source'); bindSel('fStat', 'stat'); bindSel('fGame', 'game'); bindSel('fTeam', 'team'); bindSel('fQ', 'q'); bindSel('fSide', 'side'); bindSel('fHw', 'hitWin', true); bindSel('fHit', 'minHit', true); bindSel('fConf', 'minConf', true); bindSel('fSort', 'sort');
       q('fAvoid').addEventListener('change', (e) => { S.pf.hideAvoid = e.target.checked; this.refresh(); });
       q('addLines').addEventListener('click', async () => {
         const r = E.parseLines(S.D, q('linesIn').value);
@@ -302,9 +326,11 @@
     },
     refresh() {
       const host = $('#rows'); if (!host) return;
-      const { rows, hidden } = filtered(scored()), all = S.lines.length;
+      const { rows, hidden } = filtered(scored()), all = allLines().length;
+      if($('#propTotal'))$('#propTotal').textContent=all+' unique lines · '+refSummary();
+      if($('#propSourceStatus'))$('#propSourceStatus').textContent=App.reference?.summary()||'Waiting for sportsbook';
       $('#resCount').textContent = all ? `${rows.length} shown${hidden ? ' · ' + hidden + ' flagged and hidden' : ''}` : '';
-      host.innerHTML = rows.length ? rows.map((x, i) => propRow(x, i + 1)).join('') : `<div class="empty">${all ? 'No props match these filters.' : 'No lines yet. Add some above.'}</div>`;
+      host.innerHTML = rows.length ? rows.map((x, i) => propRow(x, i + 1)).join('') : `<div class="empty">${all ? 'No props match these filters.' : 'No current pregame reference lines or saved lines yet.'}</div>`;
     },
   };
 
@@ -343,7 +369,8 @@
           const data = E.loadDataset(raw);
           if (!data.players.size) throw Error('Hosted stats file contains no players');
           S.pendingStats = { data, text };
-        }
+          if(S.D?.meta.slate_date===data.meta.slate_date)App.reference?.ensure(data);
+        } else App.reference?.ensure(S.pendingStats?.data||S.D);
         S.refreshStatus = { checked: Date.now(), error: '' };
         // Keep active research forms, game selections and drafts intact.
         if (initial || force || S.tab === 'today' && !$('#view').contains(document.activeElement)) {
@@ -397,3 +424,4 @@
   App.boot = boot;
   setInterval(() => { fresh(); }, 60000);
 })();
+

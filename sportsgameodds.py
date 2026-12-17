@@ -23,6 +23,7 @@ BASE = "https://api.sportsgameodds.com/v2"
 ET = ZoneInfo("America/New_York")
 MAX_EVENTS = 15
 MAX_MONTHLY_OBJECTS = 2500
+MAX_DAILY_OBJECTS = 80
 RESERVE = 100
 CACHE = Path(".nba-cache/sgo-view")
 STATS = {
@@ -96,7 +97,7 @@ def get(key, path, params=None):
         raise FeedError("Provider did not report a successful response")
     return value
 
-def available_budget(response):
+def available_budget(response, local_used=0):
     """Fail closed if usage cannot be verified; never print the account response."""
     try:
         d = response["data"]
@@ -104,20 +105,23 @@ def available_budget(response):
             raise FeedError("API account is inactive")
         limits = d["rateLimits"]
         month = limits["per-month"]
-        used = number(month["current-entities"])
-        max_entities = month["max-entities"]
+        used = number(month.get("current-entities", month.get("currentIntervalEntities")))
+        max_entities = month.get("max-entities", month.get("maxEntitiesPerInterval"))
         maximum = MAX_MONTHLY_OBJECTS if max_entities == "unlimited" else number(max_entities)
         if used is None or maximum is None or used < 0 or maximum < 0:
             raise ValueError
         remaining = min(maximum, MAX_MONTHLY_OBJECTS) - used - RESERVE
-        return max(0, min(MAX_EVENTS, int(remaining)))
+        daily = limits.get("per-day") or {}
+        reported = number(daily.get("current-entities", daily.get("currentIntervalEntities")))
+        day_remaining = MAX_DAILY_OBJECTS - max(local_used, reported or 0)
+        return max(0, min(MAX_EVENTS, int(remaining), int(day_remaining)))
     except (KeyError, TypeError, ValueError, OverflowError):
         raise FeedError("Could not verify remaining free-tier budget") from None
 
-def retrieve(key, day):
-    budget = available_budget(get(key, "/account/usage"))
-    if budget < 1:
-        raise FeedError("Monthly free-tier reserve reached; refresh paused")
+def retrieve(key, day, local_used=0, expected=0):
+    budget = available_budget(get(key, "/account/usage"), local_used)
+    if budget < 1 or (expected and budget < min(expected, MAX_EVENTS)):
+        raise FeedError("Free-tier daily or monthly reserve reached; refresh paused")
     start = dt.datetime.combine(day, dt.time.min, ET)
     end = start + dt.timedelta(days=1)
     params = {"leagueID":"NBA","type":"match","oddsAvailable":"true","started":"false",
@@ -255,7 +259,7 @@ def render_rows(rows):
         url = "index.html?player=" + quote(str(r["pid"]),safe="") + "#players"
         start = parse_time(r["start"])
         tip = start.astimezone(ET).strftime("%I:%M %p ET").lstrip("0") if start else "—"
-        out.append('<tr><td><b><a target="_top" href="'+esc(url)+'">'+esc(r["name"])+'</a></b><small class="muted"> '+esc(r["team"])+'</small></td>'+
+        out.append('<tr data-player="'+esc(r["pid"])+'" data-stat="'+esc(r["stat"])+'" data-tip="'+esc(r["start"])+'"><td><b><a target="_top" href="'+esc(url)+'">'+esc(r["name"])+'</a></b><small class="muted"> '+esc(r["team"])+'</small></td>'+
                    cell(r["game"]+" · "+tip)+cell(r["label"])+
                    '<td class="num line-value">'+esc(fmt(r["line"]))+'</td>'+
                    cell(fmt(r["opening"]))+cell(fmt(r["last5"]))+cell(fmt(r["season"]))+
@@ -267,7 +271,7 @@ def write_page(path, body, meta):
     detail = meta.get("detail") or meta.get("error") or "No reference snapshot."
     page = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NBA sportsbook reference | AndrezPicks</title><link rel="stylesheet" href="app.css"><style>
 body{margin:0;padding:12px;background:transparent}.sgo-heading{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.sgo-controls{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.sgo-controls input,.sgo-controls select{flex:1 1 160px}.t td:first-child,.t th:first-child{text-align:left}.t td:nth-child(2){min-width:140px}.t td:last-child{white-space:nowrap;font-size:11px;color:var(--ink2)}.line-value{font-size:17px;font-weight:750;color:var(--blue)}a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}.sgo-summary{font-size:12px;color:var(--ink2)}.sgo-table{overflow:auto;max-height:65vh}.sgo-table th{position:sticky;top:0;background:var(--s2);z-index:1}.sgo-table td{white-space:nowrap}.sgo-table tr[hidden]{display:none}
-</style></head><body><section class="card"><div class="sgo-heading"><div><h2>NBA pregame reference lines</h2><p class="sgo-summary">SportsGameOdds · snapshot, not a live feed</p></div><span class="chip">Full game · NBA</span></div><p class="sgo-summary">Observed at: """+esc(stamp)+"""</p><p>"""+esc(detail)+"""</p><p class="small muted">Opening and consensus line values supplied by SportsGameOdds. Last-five and season averages use earlier NBA game logs from AndrezPicks. A missing field remains unknown. Quote time is the oldest available timestamp among matching two-sided books; it may be older than the snapshot. Lines can change or close after tipoff. Not PrizePicks lines.</p></section>"""
+</style></head><body><section class="card" id="sgoSnapshot" data-slate='"""+esc(meta.get("slate_date") or "")+"""' data-observed='"""+esc(stamp)+"""'><div class="sgo-heading"><div><h2>NBA pregame reference lines</h2><p class="sgo-summary">SportsGameOdds · snapshot, not a live feed</p></div><span class="chip">Full game · NBA</span></div><p class="sgo-summary">Observed at: """+esc(stamp)+"""</p><p>"""+esc(detail)+"""</p><p class="small muted">Opening and consensus line values supplied by SportsGameOdds. Last-five and season averages use earlier NBA game logs from AndrezPicks. A missing field remains unknown. Quote time is the oldest available timestamp among matching two-sided books; it may be older than the snapshot. Lines can change or close after tipoff. Not PrizePicks lines.</p></section>"""
     if body:
         page += '<div class="sgo-controls"><input type="search" id="search" placeholder="Search player, team or matchup" aria-label="Search player, team or matchup"><select id="stat" aria-label="Statistic"><option value="">All statistics</option>'+''.join('<option>'+esc(v[1])+'</option>' for v in STATS.values())+'</select><span class="small muted" id="count" aria-live="polite"></span></div><div class="card sgo-table"><table class="t"><thead><tr><th>Player</th><th>Matchup / tip</th><th>Stat</th><th>Consensus line</th><th>Opening</th><th>Last 5 avg</th><th>Season avg</th><th>Matching books</th><th>Oldest quote (UTC)</th></tr></thead><tbody id="rows">'+body+'</tbody></table></div>'
         page += """<script>const search=document.getElementById('search'),stat=document.getElementById('stat'),rows=[...document.querySelectorAll('#rows tr')];function filter(){const q=search.value.toLowerCase().trim();let n=0;for(const r of rows){r.hidden=!r.textContent.toLowerCase().includes(q)||(stat.value!==''&&r.cells[2].textContent!==stat.value);if(!r.hidden)n++}document.getElementById('count').textContent=n+' displayed'}search.addEventListener('input',filter);stat.addEventListener('change',filter);filter()</script>"""
@@ -281,11 +285,33 @@ def write_atomic(path, text):
     temp.write_text(text,encoding="utf-8")
     temp.replace(path)
 
+def upcoming_tips(dataset, now):
+    result = []
+    for game in dataset.get("games", []):
+        t = parse_time(game.get("tip_utc"))
+        if t and t > now and t.astimezone(ET).date().isoformat() == dataset["meta"]["slate_date"]:
+            result.append(t)
+    return sorted(result)
+
+def auto_due(dataset, source, ledger, now):
+    tips = upcoming_tips(dataset, now)
+    if not tips or (tips[0] - now).total_seconds() > 8 * 3600:
+        return False
+    if MAX_DAILY_OBJECTS - ledger.get("objects", 0) < min(len(tips), MAX_EVENTS):
+        return False
+    # Keep budget for the hours surrounding tip-off. Don't query from browser visits.
+    minutes = 25 if (tips[0]-now).total_seconds() <= 3*3600 else 75
+    last = parse_time(ledger.get("last_attempt"))
+    observed = parse_time(source.get("fetched_at"))
+    latest = max((t for t in (last, observed) if t), default=None)
+    return latest is None or (now - latest).total_seconds() >= minutes*60
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--page", required=True)
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--auto", action="store_true", help="refresh only near tip-off when budget allows")
     args = parser.parse_args()
     path = Path(args.dataset)
     dataset = json.loads(path.read_text(encoding="utf-8"))
@@ -302,12 +328,26 @@ def main():
             source["detail"] = old["detail"]+" · retained snapshot; not refreshed by the stats-only run."
     except (OSError, ValueError, TypeError, KeyError):
         pass
-    if args.refresh:
+    today = utc_now()
+    ledger_path = CACHE / "daily-budget.json"
+    ledger = {"day":day.isoformat(),"objects":0,"last_attempt":None}
+    try:
+        previous = json.loads(ledger_path.read_text(encoding="utf-8"))
+        if previous.get("day") == ledger["day"] and isinstance(previous.get("objects"),int) and previous["objects"] >= 0:
+            ledger = previous
+    except (OSError, ValueError, TypeError):
+        pass
+    due = args.refresh or (args.auto and auto_due(dataset, source, ledger, today))
+    if due:
         key = os.environ.get("SPORTSGAMEODDS_API_KEY","").strip()
         try:
             if not key:
                 raise FeedError("Repository secret SPORTSGAMEODDS_API_KEY is missing")
-            events, partial, restricted, observed = retrieve(key, day)
+            ledger["last_attempt"] = iso(today)
+            write_atomic(ledger_path,json.dumps(ledger))
+            events, partial, restricted, observed = retrieve(key, day, ledger["objects"], len(upcoming_tips(dataset,today)))
+            ledger["objects"] += len(events)
+            write_atomic(ledger_path,json.dumps(ledger))
             rows, unmatched = extract(events,dataset,day)
             body = render_rows(rows)
             detail = f"{len(rows)} matched full-game lines across {len(events)} returned NBA events for {day.isoformat()}"
@@ -340,3 +380,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
