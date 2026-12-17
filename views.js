@@ -176,8 +176,8 @@
   App.acts.rmTrack = async (t) => { await St.removeEntry(t.dataset.id); S.track = St.entries(); App.views.tracker.render($('#view')); };
 
   /* ================================================================ DATA */
-  const SRC_ORDER = ['game_logs', 'schedule', 'injuries', 'opp_defense', 'with_without', 'odds'];
-  const SRC_NOTE = { game_logs: 'ESPN completed-game box scores', schedule: 'NBA scoreboard (ESPN as backup)', injuries: 'ESPN injury feed', opp_defense: 'Computed from the same game logs', with_without: 'Computed from the same game logs', odds: 'The Odds API sportsbook consensus (optional)' };
+  const SRC_ORDER = ['game_logs', 'schedule', 'injuries', 'opp_defense', 'with_without', 'sportsbook_display', 'odds'];
+  const SRC_NOTE = { game_logs: 'ESPN completed-game box scores', schedule: 'NBA scoreboard (ESPN as backup)', injuries: 'ESPN injury feed', opp_defense: 'Computed from the same game logs', with_without: 'Computed from the same game logs', sportsbook_display: 'SportsGameOdds reference snapshots', odds: 'The Odds API sportsbook consensus (optional)' };
   let scriptText = null;
   async function getScript() {
     if (scriptText) return scriptText;
@@ -196,11 +196,12 @@
     render(root) {
       const D = S.D, src = D ? D.meta.sources || {} : {}, cl = St.cloud;
       const cloudTxt = cl.state === 'on' ? 'Signed in. Your data file and tracker sync across your devices.' : cl.state === 'connecting' ? 'Connecting…' : cl.state === 'error' ? 'Sync unavailable (' + esc(cl.msg) + '). Everything still works on this device.' : esc(cl.msg || 'Sync is off. Data stays on this device.');
-      const status = (v) => (v?.cached ? '<span class="chip warn">Cached</span>' : !v ? '<span class="chip">Not in file</span>' : v.ok ? '<span class="chip good">✓ Loaded</span>' : '<span class="chip bad">✕ Failed</span>');
+      const status = (v) => (v?.cached ? '<span class="chip warn">Cached</span>' : v?.empty ? '<span class="chip warn">Empty response</span>' : !v ? '<span class="chip">Not in file</span>' : v.ok ? '<span class="chip good">✓ Loaded</span>' : '<span class="chip bad">✕ Failed</span>');
       const rowSrc = (k) => { const v = src[k]; return `<tr><td style="text-align:left"><b>${esc(App.SRC_LABEL[k])}</b><div class="small muted">${esc(v && v.name ? v.name : SRC_NOTE[k])}</div></td><td>${status(v)}</td><td>${v && v.fetched_at ? esc(clock(v.fetched_at)) + '<div class="small muted">' + esc(ago(v.fetched_at)) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${esc(v ? (v.ok ? v.detail || '' : v.error || '') : D ? 'Not collected' : 'No file loaded')}</td></tr>`; };
       root.innerHTML = `<div class="sec" style="margin-top:6px"><h1 style="font-size:22px">Data</h1><span class="hint">Where every number comes from</span></div>
       <label class="drop" id="drop" for="file" tabindex="0"><b>${D ? 'Replace data file' : 'Upload nba_data.json'}</b><div class="muted small" style="margin-top:4px">Tap to choose the file, or drop it here</div><input type="file" id="file" accept=".json,application/json" hidden></label>
       <div id="upMsg" class="small mt">${D ? `<span class="pos">Loaded ${D.players.size} players, ${D.games.length} games.</span> <span class="muted">${esc(S.dsNote)}</span>` : ''}</div>
+      <div class="card mt"><div class="sec"><h2>Sportsbook reference view</h2><button type="button" class="btn sm" data-act="go" data-tab="sportsbook">Open sportsbook lines</button></div><p class="small muted">SportsGameOdds runs separately from frequent NBA stats builds. Its published snapshot is timestamped, matched to NBA game logs, and displayed in the dashboard rather than distributed as a raw feed.</p></div>
       <div class="sec"><h2>Data sources</h2><span class="hint">${D ? 'File built ' + esc(clock(D.meta.generated_at)) + ' (' + esc(ago(D.meta.generated_at)) + ')' : 'Nothing loaded yet'}</span></div>
       <div class="card tscroll"><table class="t"><thead><tr><th>Category</th><th>Status</th><th>Last updated</th><th>Detail</th></tr></thead><tbody>${SRC_ORDER.map(rowSrc).join('')}
         <tr><td style="text-align:left"><b>PrizePicks lines</b><div class="small muted">No public feed. Entered by you.</div></td><td><span class="chip ${S.lines.length ? 'good' : ''}">${S.lines.length ? '✓ ' + S.lines.length + ' entered' : 'None yet'}</span></td><td>${S.linesMeta.ts ? esc(clock(new Date(S.linesMeta.ts).toISOString())) + '<div class="small muted">' + esc(ago(new Date(S.linesMeta.ts).toISOString())) + '</div>' : '-'}</td><td style="text-align:left" class="small muted">${S.linesMeta.src === 'book' ? 'Sportsbook reference lines, not PrizePicks lines' : 'Typed or pasted by you'}</td></tr></tbody></table></div>
@@ -421,6 +422,12 @@
   App.views.trends={render(root){
     root.innerHTML='<div class="sec"><h1>Player Trends</h1><span class="hint">Recent performance compared with earlier games</span></div><div class="card filters"><select id="trendStat">'+E.STAT_DEFS.map(d=>opt(d.k,d.label,'PTS')).join('')+'</select><select id="trendWindow"><option value="5">Last 5</option><option value="10">Last 10</option></select></div><div id="trendResults" class="grid g2 mt"></div>';
     const draw=()=>{const d=E.STAT_BY_KEY[root.querySelector('#trendStat').value],n=Number(root.querySelector('#trendWindow').value);const rows=[...S.D.players.values()].filter(p=>p.logs.length>=n+5).map(p=>{const v=p.logs.map(d.f),recent=E.mean(v.slice(0,n)),earlier=E.mean(v.slice(n));return {p,recent,earlier,delta:recent-earlier};}).filter(x=>Number.isFinite(x.delta));const list=root.querySelector('#trendResults');list.innerHTML=[['Rising',1],['Falling',-1]].map(([label,dir])=>'<div class="card"><h2>'+label+'</h2>'+rows.filter(x=>dir*x.delta>0).sort((a,b)=>dir*(b.delta-a.delta)).slice(0,12).map(x=>'<button class="ap-roster" data-ap-player="'+esc(x.p.id)+'">'+portrait(x.p)+'<span><b>'+esc(x.p.name)+'</b><small>'+f1(x.recent)+' recent · '+f1(x.earlier)+' earlier</small></span><b class="'+(dir>0?'pos':'neg')+'">'+(dir>0?'+':'')+f1(x.delta)+'</b></button>').join('')+'</div>').join('');bindPlayers(list);};root.querySelectorAll('select').forEach(x=>x.onchange=draw);draw();
+  }};
+  App.tabs.splice(App.tabs.findIndex(t=>t[0]==='data'),0,['sportsbook','Sportsbook']);
+  App.views.sportsbook={render(root){
+    const meta=(S.D?.meta.sources || {}).sportsbook_display;
+    const status=meta?.ok ? (meta.empty?'No matched lines':meta.cached?'Saved snapshot':'Snapshot loaded') : 'Source unavailable';
+    root.innerHTML='<div class="sec"><h1>Sportsbook Reference</h1><span class="chip '+(meta?.ok&&!meta?.empty?'good':'warn')+'">'+esc(status)+'</span></div><div class="small muted">NBA full-game pregame reference lines and historical statistics, based on the last published observation. The sportsbook source updates separately from NBA game statistics.</div><div class="card mt sportsbook-frame-shell"><iframe class="sportsbook-frame" title="SportsGameOdds NBA reference table" src="sportsbook.html?v='+encodeURIComponent(S.D?.meta.generated_at||Date.now())+'"></iframe><p class="small muted"><a href="sportsbook.html" target="_blank" rel="noopener">Open the reference view in its own tab</a></p></div>';
   }};
   App.tabs.push(['profile', 'Profile']);
   App.boot();

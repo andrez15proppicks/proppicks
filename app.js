@@ -99,7 +99,7 @@
   Object.assign(App, { trackItems, gradeAll, entryFor });
 
   /* ---------------------------------------------------------------- banners, freshness, tabs */
-  const SRC_LABEL = { game_logs: 'Game logs', schedule: "Today's schedule", injuries: 'Injury report', opp_defense: 'Opponent defense', with_without: 'With/without splits', odds: 'Sportsbook lines' };
+  const SRC_LABEL = { game_logs: 'Game logs', schedule: "Today's schedule", injuries: 'Injury report', opp_defense: 'Opponent defense', with_without: 'With/without splits', odds: 'The Odds API (optional)', sportsbook_display: 'Sportsbook lines' };
   const SRC_COST = { schedule: "Tonight's matchups are unavailable.", injuries: 'Picks are not adjusted for injuries.', odds: 'No sportsbook reference lines.', with_without: 'Teammate-absence adjustments are off.', opp_defense: 'Matchup adjustments are off.' };
   Object.assign(App, { SRC_LABEL });
   function banners() {
@@ -110,7 +110,7 @@
       if (h > 12) out.push(['warn', `<b>This data is ${Math.round(h)} hours old.</b> Run the script again for fresh stats and injuries before relying on it.`]);
       const today = etDate();
       if (D.meta.slate_date < today) out.push(['warn', `<b>The loaded slate is from ${esc(D.meta.slate_date)}</b>, but today (US Eastern) is ${today}. Re-run the script to load today's games.`]);
-      for (const [k, v] of Object.entries(D.meta.sources || {})) if (v && v.cached) out.push(['warn', '<b>Using cached '+esc(SRC_LABEL[k] || k)+'.</b> '+esc(v.detail||'')+(v.fetched_at?' · observed '+esc(clock(v.fetched_at)):'')+' · '+esc(v.error||'')]); else if (v && v.ok === false) out.push(['warn', `<b>${esc(SRC_LABEL[k] || k)} did not load.</b> ${SRC_COST[k] || ''} <span class="muted">${esc(v.error || '')}</span>`]);
+      for (const [k, v] of Object.entries(D.meta.sources || {})) if (k === 'sportsbook_display') continue; else if (v && v.cached) out.push(['warn', '<b>Using cached '+esc(SRC_LABEL[k] || k)+'.</b> '+esc(v.detail||'')+(v.fetched_at?' · observed '+esc(clock(v.fetched_at)):'')+' · '+esc(v.error||'')]); else if (v && v.ok === false) out.push(['warn', `<b>${esc(SRC_LABEL[k] || k)} did not load.</b> ${SRC_COST[k] || ''} <span class="muted">${esc(v.error || '')}</span>`]);
       if (!D.games.length && !((D.meta.sources || {}).schedule || {}).error) out.push(['info', 'No games on the loaded slate. It may be an off day, or the slate date is wrong.']);
     }
     $('#banners').innerHTML = out.map(([t, h]) => `<div class="banner ${t}">${h}</div>`).join('');
@@ -120,7 +120,7 @@
     if (S.pendingStats) { dot.className = 'dot good'; tx.textContent = 'New stats available'; return; }
     if (!D) { dot.className = 'dot'; tx.textContent = 'No data loaded'; return; }
     const h = (Date.now() - Date.parse(D.meta.generated_at)) / 36e5;
-    const degraded = Object.values(D.meta.sources || {}).some(v => v && v.ok === false && v.name && !/Odds API/.test(v.name));
+    const degraded = Object.entries(D.meta.sources || {}).some(([k,v]) => k !== 'sportsbook_display' && v && v.ok === false && v.name && !/Odds API/.test(v.name));
     dot.className = 'dot ' + (D.meta.synthetic || degraded ? 'warn' : h < 1 ? 'good' : h < 4 ? 'warn' : 'bad');
     tx.textContent = 'Stats ' + ago(D.meta.generated_at) + (D.meta.synthetic ? ' · TEST DATA' : '');
   }
@@ -136,7 +136,7 @@
   function render() {
     fresh(); banners(); renderTabs(); App.profile?.updateHeader();
     const root = $('#view'), v = App.views[S.tab] || App.views.today;
-    if (!S.D && !['data', 'tracker', 'profile'].includes(S.tab)) return emptyState(root);
+    if (!S.D && !['data', 'tracker', 'profile', 'sportsbook'].includes(S.tab)) return emptyState(root);
     v.render(root);
     window.scrollTo(0, 0);
   }
@@ -375,6 +375,11 @@
     App.profile?.init();
     const requestedTab = location.hash.slice(1);
     if (requestedTab && App.views[requestedTab]) S.tab = requestedTab;
+    const url = new URL(location.href), requestedPlayer = url.searchParams.get('player');
+    if (requestedTab === 'players' && requestedPlayer && /^\d+$/.test(requestedPlayer)) {
+      S.az.pid = requestedPlayer; S.az.line = '';
+      url.searchParams.delete('player'); history.replaceState(null, '', url);
+    }
     renderTabs();
     try { const ds = await St.getDataset(); if (ds) { S.D = E.loadDataset(JSON.parse(ds.text)); S.dsNote = 'Loaded from this device'; } } catch (e) { S.D = null; }
     try { const L = await St.getLines(); S.lines = L.items || []; S.linesMeta = { ts: L.ts, src: L.src }; } catch (e) { /* none */ }

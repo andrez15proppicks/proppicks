@@ -220,3 +220,6 @@ body{background:radial-gradient(ellipse at 15% 0%,#20204c 0%,transparent 42%),ra
 .profile-summary h2{margin:0 0 5px}
 .profile-help{line-height:1.55}
 @media(max-width:600px){.top-in{gap:6px}.top-actions{gap:5px}.profile-button{padding:4px;gap:0}.profile-avatar{width:25px;height:25px}#profileLabel{display:none}.fresh{max-width:104px;white-space:normal;line-height:1.15;text-align:left}.brand{min-width:0}.brand svg{width:32px;height:32px}}
+
+/* Embedded reference dashboard */
+.sportsbook-frame-shell{padding:6px;overflow:hidden}.sportsbook-frame{display:block;width:100%;height:min(900px,76vh);min-height:520px;border:0;background:transparent}.sportsbook-frame-shell>p{padding:8px 12px}.sportsbook-frame-shell a{color:var(--blue)}
