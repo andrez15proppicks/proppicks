@@ -192,10 +192,27 @@
     return '<span style="display:inline-flex;align-items:center;gap:5px"><img loading="lazy" alt="" width="30" height="30" style="object-fit:contain" src="https://a.espncdn.com/i/teamlogos/nba/500/'+encodeURIComponent(slug)+'.png" onerror="this.hidden=true">'+esc(team)+'</span>';
   };
   const matchupMark = g => '<span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap">'+teamMark(g.away)+' @ '+teamMark(g.home)+'</span>';
+  // Rank the actual loaded lines by the same 1–100 rating used in Props.
+  function rankFeatured(items, now = Date.now()) {
+    return items.filter(({A}) => A.ok && !A.isAvoid && A.ctx &&
+      (!Number.isFinite(Date.parse(A.ctx.tip)) || Date.parse(A.ctx.tip) > now) &&
+      Number.isFinite(A.conf))
+      .sort((a,b) => b.A.conf - a.A.conf || b.A.prob - a.A.prob);
+  }
+  function distinctFeatured(ranked, limit = 5) {
+    const seen = new Set();
+    return ranked.filter(({A}) => {
+      const pid = String(A.P.id);
+      if (seen.has(pid)) return false;
+      seen.add(pid);
+      return true;
+    }).slice(0,limit);
+  }
+  Object.assign(App, { rankFeatured, distinctFeatured });
   App.views.today = {
     render(root) {
       const D = S.D, items = scored(), ok = items.filter((x) => x.A.ok);
-      const ranked = ok.filter((x) => !x.A.isAvoid).sort((a, b) => b.A.conf - a.A.conf), avoid = ok.filter((x) => x.A.isAvoid);
+      const ranked = rankFeatured(ok), avoid = ok.filter((x) => x.A.isAvoid);
       const top = ranked[0], dt = new Date(D.meta.slate_date + 'T12:00:00');
       let h = `<section class="ap-hero"><div class="ap-orbit" aria-hidden="true"></div><div class="ap-hero-copy"><span class="ap-eyebrow">NBA / DATA CENTER</span><h1>Beyond the box score.</h1><p>Explore player performance, game schedules and historical statistics.</p><div class="ap-hero-meta"><span>${D.players.size} players</span><span>${D.games.length} games on slate</span></div></div><svg class="ap-hero-art" aria-hidden="true" viewBox="0 0 320 160"><g fill="none" stroke="currentColor" opacity=".45"><rect x="8" y="8" width="304" height="144" rx="12"/><path d="M160 8V152 M8 48H70V112H8 M312 48H250V112H312"/><circle cx="160" cy="80" r="25"/><path d="M8 24Q150 80 8 136 M312 24Q170 80 312 136"/></g><path class="ap-wave" d="M12 120L48 90L85 108L122 55L160 82L198 38L236 64L272 24L308 42" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg></section><div class="sec" style="margin-top:6px"><div><h1 style="font-size:22px">Today's board</h1><div class="muted small">${dt.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} · ${esc(D.meta.season)} season · game logs through ${esc(D.lastDate)}</div></div></div>`;
       h += `<div class="tiles" style="margin-top:6px"><div class="tile"><div class="l">Games</div><div class="v num">${D.games.length}</div><div class="s">${D.slate.length} players on the slate</div></div>
@@ -216,27 +233,24 @@
       h += sec("Tomorrow's games", nextDate + (nextSource?.ok ? ' · ' + next.length + ' games' : ' · schedule unavailable'));
       h += '<div class="grid g3">' + (next.map(g => '<div class="card"><div class="game"><b>'+matchupMark(g)+'</b><span class="tipt">'+esc(tipTime(g.tip_utc,g.status))+'</span></div><div class="small muted">Upcoming matchup · local time</div></div>').join('') || '<div class="empty">'+(nextSource?.ok ? 'No games scheduled.' : 'Next-day schedule has not loaded yet.')+'</div>') + '</div>';
 
-      h += sec('5 Featured Player Projections', 'Today’s scheduled players · model estimates, not betting recommendations');
-      const categories = ['PTS','REB','AST','PRA','FG3M'];
-      const featuredPool = (D.slate || []).filter(p => p.logs.length >= 10 && !['OUT','DOUBTFUL'].includes(D.injByPid.get(p.id)?.status)).flatMap(p => categories.map(key => {
-        const stat = E.STAT_BY_KEY[key];
-        const vals = p.logs.map(stat.f);
-        const avg = E.mean(vals);
-        const a = E.analyze(D,p,key,avg);
-        return {p,a,stat,key,avg,l5:E.mean(vals.slice(0,5)),l10:E.mean(vals.slice(0,10)),spread:E.sd(vals.slice(0,10)),ctx:E.slateContext(D,p)};
-      })).filter(x => x.a.ok && Number.isFinite(x.a.proj) && Number.isFinite(x.spread)).sort((a,b) => b.p.logs.length-a.p.logs.length || a.p.name.localeCompare(b.p.name) || (a.spread/Math.max(1,a.avg))-(b.spread/Math.max(1,b.avg)));
-      const seenFeatured = new Set();
-      const featured = featuredPool.filter(x=>{if(seenFeatured.has(x.p.id))return false;seenFeatured.add(x.p.id);return true;}).slice(0,5);
-      h += '<div class="grid g2">' + (featured.map(x => {
-        const inj = D.injByPid.get(x.p.id);
-        const photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(x.p.id)+'.png';
-        const ref=App.reference?.find(x.p.id,x.key);
-        const history = x.p.logs.slice(0,10).reverse();
-        const ceiling = Math.max(1,...history.map(l=>x.stat.f(l)));
-        const bars = history.map(l=>'<div class="feature-bar" style="height:'+Math.max(2,100*x.stat.f(l)/ceiling)+'%" title="'+esc(l.date+' vs '+l.opp+': '+x.stat.f(l)+' '+x.stat.label)+'"><span>'+esc(x.stat.f(l))+'</span></div>').join('');
-        return '<div class="card feature-card"><div class="feature-head"><img src="'+esc(photo)+'" alt=""><div><b>'+esc(x.p.name)+'</b><div class="small muted">'+esc(x.p.team+' '+(x.ctx.home?'vs ':'@ ')+x.ctx.opp)+'</div><div class="small muted">'+esc(tipTime(x.ctx.tip,x.ctx.status))+'</div></div></div><div class="feature-value">'+f1(x.a.proj)+' <span>projected '+esc(x.stat.label)+'</span></div>'+(ref?'<div class="feature-reference" title="'+esc(App.reference.lineLabel(ref))+'">Sportsbook reference <b>'+f1(ref.line)+'</b><small>'+esc(App.clock(new Date(ref.ts).toISOString()))+'</small></div>':'')+'<div class="small muted">Last 10 games · '+esc(x.stat.label)+'</div><div class="feature-chart" role="img" aria-label="Last ten game statistical totals">'+bars+'</div><div class="feature-metrics"><div><small>Last 5 avg</small><b>'+f1(x.l5)+'</b></div><div><small>Last 10 avg</small><b>'+f1(x.l10)+'</b></div><div><small>Season avg</small><b>'+f1(x.avg)+'</b></div></div><div class="small muted">Last 10 standard deviation: '+f1(x.spread)+' · '+x.p.logs.length+' games</div><div class="small muted">'+esc(inj?inj.status:((D.meta.sources||{}).injuries?.ok?'No listed injury':'Injury report unavailable'))+'</div></div>';
-      }).join('') || '<div class="empty">Not enough player history on the loaded slate.</div>') + '</div>';
-      h += '<p class="small muted">Five distinct players selected by available game history, then player name. Projections are estimates, not guarantees.</p>';
+      h += sec('5 Highest-Rated Props', 'Ranked by the existing AndrezPicks 1–100 rating · one per player');
+      const featured = distinctFeatured(ranked);
+      h += '<div class="grid g2">' + (featured.map((it, i) => {
+        const A = it.A, p = A.P, photo = 'https://a.espncdn.com/i/headshots/nba/players/full/'+encodeURIComponent(p.id)+'.png';
+        const history = p.logs.slice(0,10).reverse();
+        const ceiling = Math.max(1,...history.map(l=>A.S.f(l)));
+        const bars = history.map(l=>'<div class="feature-bar" style="height:'+Math.max(2,100*A.S.f(l)/ceiling)+'%" title="'+esc(l.date+' vs '+l.opp+': '+A.S.f(l)+' '+A.S.label)+'"><span>'+esc(A.S.f(l))+'</span></div>').join('');
+        return `<article class="card feature-card" ${openAttrs(it)} style="cursor:pointer">
+          <div class="feature-head"><img loading="lazy" src="${esc(photo)}" alt=""><div><div class="small muted">#${i+1} · ${esc(A.S.label)}</div><b>${esc(p.name)}</b><div class="small muted">${esc(matchup(A))} · ${esc(whenTxt(A))}</div></div></div>
+          <div class="feature-value num">${A.conf}<span>/100 rating</span></div>
+          ${meter(A.conf)}
+          <div class="feature-reference">${sideChip(A.side)} <b class="num">${f1(A.line)} ${esc(A.S.label)}</b> ${refBadge(it)}${it.prop.src==='sgo'?'':'<small>'+esc(lineSource(it))+'</small>'}</div>
+          <div class="small muted">Last ${history.length} games · ${esc(A.S.label)}</div><div class="feature-chart" role="img" aria-label="Recent game totals">${bars}</div>
+          <div class="feature-metrics"><div><small>Projection</small><b>${f1(A.proj)}</b></div><div><small>Last 10 hit</small><b>${hitTxt(A,10)}</b></div><div><small>Last 5 avg</small><b>${f1(A.l5)}</b></div></div>
+          <div class="small muted">Rating is a statistical ranking, not a probability. ${injChip(A.inj)}</div>
+        </article>`;
+      }).join('') || '<div class="empty">No eligible rated lines yet. Waiting for upcoming-game lines and sufficient player data.</div>') + '</div>';
+      if(featured.length < 5 && featured.length > 0) h += '<p class="small muted">Only '+featured.length+' distinct players have eligible rated lines right now.</p>';
 
       const tb = E.trendBoard(D), mb = E.matchupBoard(D);
       const trow = (r) => miniRow(`data-act="open" data-pid="${esc(r.P.id)}" data-key="${r.key}" data-line="${Math.floor(r.season) + 0.5}" tabindex="0" role="button"`, esc(r.P.name) + ' · ' + esc(r.label), `last 5 avg ${f1(r.l5)} vs season ${f1(r.season)}`, `<b class="${r.z > 0 ? 'pos' : 'neg'}">${r.z > 0 ? '▲ +' : '▼ '}${(r.pct * 100).toFixed(0)}%</b>`);
