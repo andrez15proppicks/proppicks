@@ -28,7 +28,9 @@ vm.runInNewContext(fs.readFileSync('reference.js','utf8'),context);
  assert.equal(App.reference.activeRows().length,0);
  const make=(id,conf,prob=0.6,extra={})=>({A:{ok:true,isAvoid:false,ctx:{tip:'2026-12-18T00:00:00Z'},P:{id},conf,prob,...extra}});
  const pool=[make('a',91),make('b',85),make('a',96),make('c',89),make('d',83),make('e',81),make('f',79),make('g',99,0.7,{isAvoid:true}),make('h',100,0.8,{ctx:{tip:'2026-12-17T05:00:00Z'}}),make('i',98,0.9,{ok:false})];
- const ranked=App.rankFeatured(pool);
+ // The shared Engine runs outside the VM, so pass the fixture clock explicitly.
+ const ranked=App.rankFeatured(pool,now);
+ assert.equal(App.rankFeatured(pool,Date.parse('2026-12-18T00:01:00Z')).length,0);
  const featured=App.distinctFeatured(ranked);
  assert.equal(featured.length,5);
  assert.equal(featured.map(x=>x.A.P.id).join(','),'a,c,b,d,e');
