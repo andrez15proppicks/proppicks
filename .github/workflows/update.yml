@@ -53,8 +53,13 @@ jobs:
       - name: Build SportsGameOdds reference view
         env:
           SPORTSGAMEODDS_API_KEY: ${{ secrets.SPORTSGAMEODDS_API_KEY }}
+          SGO_SCHEDULE: ${{ github.event.schedule }}
           SGO_REFRESH: ${{ github.event_name != 'schedule' || github.event.schedule == '0 18 * * *' || github.event.schedule == '30 21 * * *' || github.event.schedule == '13 1,23 * * *' }}
         run: |
+          # Only one midnight Eastern (11:05 PM Central) poll per day, including DST.
+          case "$SGO_SCHEDULE|$(TZ=America/New_York date +%z)" in
+            "5 4 * * *|-0400"|"5 5 * * *|-0500") SGO_REFRESH=true ;;
+          esac
           if [ "$SGO_REFRESH" = "true" ]; then
             python sportsgameodds.py --dataset site_out_nba_data.json --page sportsbook.html --refresh
           else
